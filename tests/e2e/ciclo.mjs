@@ -215,6 +215,7 @@ await paso('el comercial y los demás externos siguen sin ver cosas de otros', a
   await ir(S.posicion.page, '/calendario'); await noHay(S.posicion.page, NOMBRE)
 })
 
+if (process.env.HASTA === '6') { console.log(`ID=${id}`); await browser.close(); process.exit(mal ? 1 : 0) }
 console.log('\n── 7. Operación y seguimiento (Eventos + solicitante) ──')
 await paso('la compuerta pide stand, checklist y plan de captura; y que el evento ya haya comenzado', async () => {
   await ir(E, `/hitos/${id}`); const t = await compuerta(E)
