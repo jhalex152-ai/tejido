@@ -4,7 +4,7 @@ import { createClient } from './supabase/server'
 import type { Eje, Etapa, Hito, Pais, Vertical } from './types'
 
 export const HITO_SELECT =
-  'id,nombre,slug,tipo,eje_id,ejes_secundarios,fecha_inicio,fecha_fin,hora_inicio,ciudad,venue,organizador,url,asistentes_estimados,asistentes_reales,moneda,etapa_id,estado,motivo_estado,semaforo,responsable_id,puntaje_evaluacion,fecha_por_confirmar,hito_paises(pais_codigo,principal),hito_etapas(etapa_id,estado,vence_en,abierta_en,aprobada_en,forzada,motivo,comentario)'
+  'id,nombre,slug,tipo,eje_id,ejes_secundarios,fecha_inicio,fecha_fin,hora_inicio,ciudad,venue,organizador,url,asistentes_estimados,asistentes_reales,moneda,etapa_id,estado,motivo_estado,semaforo,responsable_id,puntaje_evaluacion,fecha_por_confirmar,solicitante_id,descripcion,objetivo,tipo_participacion,contacto_nombre,contacto_email,contacto_telefono,capacidad,solicitado_en,revision_fecha,devuelta_motivo,excepcion_plazo_motivo,aprobado_en,hito_paises(pais_codigo,principal),hito_etapas(etapa_id,estado,vence_en,abierta_en,aprobada_en,forzada,motivo,comentario)'
 
 export const getCatalogos = cache(async () => {
   const sb = await createClient()
@@ -39,6 +39,6 @@ export async function listarHitos(): Promise<Hito[]> {
 
 export async function listarPersonas() {
   const sb = await createClient()
-  const { data } = await sb.from('profiles').select('id,nombre,rol,activo').eq('activo', true).neq('rol', 'consulta').order('nombre')
+  const { data } = await sb.from('profiles').select('id,nombre,rol,activo').eq('activo', true).not('rol', 'in', '(consulta,comercial,posicionamiento)').order('nombre')
   return (data ?? []) as { id: string; nombre: string; rol: string; activo: boolean }[]
 }

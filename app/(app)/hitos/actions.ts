@@ -4,19 +4,20 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { actualizar, escribir, flag, num, str, traducir } from '@/lib/acciones-util'
+import { fechaMinimaEvento } from '@/lib/flujo'
 import type { Resultado } from '@/lib/types'
 
 const P = (id: string) => [`/hitos/${id}`, '/hitos', '/inicio', '/calendario']
 
 // ───────── Crear / duplicar ─────────
 const NuevoHito = z.object({
-  nombre: z.string().min(3, 'Escribe el nombre del hito'),
+  nombre: z.string().min(3, 'Escribe el nombre del evento'),
   tipo: z.enum(['evento_externo', 'evento_propio', 'medios', 'ranking_premio', 'gremio_gobierno', 'accion_social', 'campana']),
-  eje_id: z.coerce.number().int().min(1).max(4),
   fecha_inicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Indica la fecha de inicio'),
   fecha_fin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
 })
 
+/** Crea la solicitud y la envía a la revisión semanal si trae los mínimos de información */
 export async function crearHito(_: unknown, fd: FormData): Promise<Resultado> {
   const parsed = NuevoHito.safeParse(Object.fromEntries(fd))
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]!.message }
@@ -25,18 +26,24 @@ export async function crearHito(_: unknown, fd: FormData): Promise<Resultado> {
   const paises = [principal, ...fd.getAll('paises').map(String).filter((p) => p && p !== principal)]
   const fin = parsed.data.fecha_fin || parsed.data.fecha_inicio
   if (fin < parsed.data.fecha_inicio) return { ok: false, error: 'La fecha de fin no puede ser anterior al inicio' }
-  const payload = {
-    ...parsed.data, fecha_fin: fin, paises,
-    ejes_secundarios: fd.getAll('ejes_secundarios').map(Number).filter((n) => n && n !== parsed.data.eje_id),
-    hora_inicio: str(fd, 'hora_inicio'), ciudad: str(fd, 'ciudad'), venue: str(fd, 'venue'), organizador: str(fd, 'organizador'),
-    url: str(fd, 'url'), asistentes_estimados: num(fd, 'asistentes_estimados'), costo_estimado: num(fd, 'costo_estimado'),
-    moneda: str(fd, 'moneda') ?? 'COP', fecha_por_confirmar: flag(fd, 'fecha_por_confirmar'),
-  }
+  const minimo = fechaMinimaEvento()
+  const excepcion = str(fd, 'excepcion_motivo')
   const sb = await createClient()
+  const payload = {
+    ...parsed.data, fecha_fin: fin, paises, eje_id: num(fd, 'eje_id') ?? 1,
+    hora_inicio: str(fd, 'hora_inicio'), ciudad: str(fd, 'ciudad'), venue: str(fd, 'venue'), organizador: str(fd, 'organizador'),
+    contacto_nombre: str(fd, 'contacto_nombre'), contacto_email: str(fd, 'contacto_email'), contacto_telefono: str(fd, 'contacto_telefono'),
+    capacidad: num(fd, 'capacidad'), descripcion: str(fd, 'descripcion'), objetivo: str(fd, 'objetivo'), tipo_participacion: str(fd, 'tipo_participacion'),
+    url: str(fd, 'url'), costo_estimado: num(fd, 'costo_estimado'), moneda: str(fd, 'moneda') ?? 'COP',
+    fecha_por_confirmar: flag(fd, 'fecha_por_confirmar'), excepcion_motivo: parsed.data.fecha_inicio < minimo ? excepcion : null,
+  }
   const { data, error } = await sb.rpc('crear_hito', { p: payload })
   if (error) return { ok: false, error: traducir(error.message) }
-  revalidatePath('/hitos'); revalidatePath('/calendario')
-  redirect(`/hitos/${data}`)
+  // Envío a la revisión: si faltan datos mínimos, la solicitud queda guardada en la etapa Solicitud y se muestra qué falta
+  const envio = await sb.rpc('avanzar_etapa', { p_hito: data, p_comentario: null, p_forzar: false, p_motivo: null })
+  const r = envio.data as { ok: boolean } | null
+  revalidatePath('/hitos'); revalidatePath('/calendario'); revalidatePath('/inicio')
+  redirect(`/hitos/${data}?${r?.ok ? 'enviada=1' : 'borrador=1'}`)
 }
 
 export async function duplicarHito(id: string, fd: FormData): Promise<Resultado> {
@@ -57,16 +64,16 @@ export async function guardarFicha(id: string, fd: FormData): Promise<Resultado>
     nombre: str(fd, 'nombre'), tipo: str(fd, 'tipo'), eje_id: num(fd, 'eje_id'),
     ejes_secundarios: fd.getAll('ejes_secundarios').map(Number).filter(Boolean),
     fecha_inicio: ini, fecha_fin: fin, hora_inicio: str(fd, 'hora_inicio'), ciudad: str(fd, 'ciudad'), venue: str(fd, 'venue'),
-    organizador: str(fd, 'organizador'), url: str(fd, 'url'), asistentes_estimados: num(fd, 'asistentes_estimados'),
-    asistentes_reales: num(fd, 'asistentes_reales'), moneda: str(fd, 'moneda') ?? 'COP',
-    fecha_por_confirmar: flag(fd, 'fecha_por_confirmar'),
+    organizador: str(fd, 'organizador'), contacto_nombre: str(fd, 'contacto_nombre'), contacto_email: str(fd, 'contacto_email'),
+    contacto_telefono: str(fd, 'contacto_telefono'), capacidad: num(fd, 'capacidad'), descripcion: str(fd, 'descripcion'),
+    objetivo: str(fd, 'objetivo'), tipo_participacion: str(fd, 'tipo_participacion'), url: str(fd, 'url'),
+    asistentes_estimados: num(fd, 'asistentes_estimados'), asistentes_reales: fd.has('asistentes_reales') ? num(fd, 'asistentes_reales') : undefined,
+    moneda: str(fd, 'moneda') ?? 'COP', fecha_por_confirmar: flag(fd, 'fecha_por_confirmar'),
   }).eq('id', id).select('id'), P(id))
   if (!r.ok) return r
-  // costo estimado vive en la tabla restringida; si el rol no la lee, se ignora sin error
-  const ce = num(fd, 'costo_estimado')
   if (fd.has('costo_estimado')) {
     const sb = await createClient()
-    await sb.from('presupuestos').update({ costo_estimado: ce }).eq('hito_id', id)
+    await sb.from('presupuestos').update({ costo_estimado: num(fd, 'costo_estimado') }).eq('hito_id', id)
   }
   return r
 }
@@ -228,7 +235,7 @@ export async function borrarCosto(id: string, item: string): Promise<Resultado> 
 
 export async function guardarPresupuesto(id: string, fd: FormData): Promise<Resultado> {
   const v: Record<string, number | null> = {}
-  for (const k of ['costo_estimado', 'presupuesto_total', 'costo_real']) if (fd.has(k)) v[k] = num(fd, k)
+  for (const k of ['costo_estimado', 'presupuesto_total', 'viaticos', 'costo_real']) if (fd.has(k)) v[k] = num(fd, k)
   return actualizar((sb) => sb.from('presupuestos').update(v).eq('hito_id', id).select('hito_id'), P(id))
 }
 
@@ -252,4 +259,88 @@ export async function quitarRender(id: string, path: string): Promise<Resultado>
   const { data } = await sb.from('stands').select('renders').eq('hito_id', id).maybeSingle()
   await sb.storage.from('archivos').remove([path])
   return actualizar((s) => s.from('stands').update({ renders: (data?.renders ?? []).filter((r: string) => r !== path) }).eq('hito_id', id).select('hito_id'), P(id))
+}
+
+// ───────── Revisión semanal ─────────
+export async function guardarRevision(id: string, fd: FormData): Promise<Resultado> {
+  const tri = (k: string) => (fd.get(k) === 'si' ? true : fd.get(k) === 'no' ? false : null)
+  return actualizar((sb) => sb.from('revisiones').update({
+    entendimiento_ok: tri('entendimiento_ok'), entendimiento_nota: str(fd, 'entendimiento_nota'),
+    viabilidad_ok: tri('viabilidad_ok'), viabilidad_nota: str(fd, 'viabilidad_nota'),
+    factibilidad_ok: tri('factibilidad_ok'), factibilidad_nota: str(fd, 'factibilidad_nota'),
+    comentario: str(fd, 'comentario'),
+  }).eq('hito_id', id).select('hito_id'), P(id))
+}
+
+export async function devolverSolicitud(id: string, fd: FormData): Promise<Resultado> {
+  const sb = await createClient()
+  const { error } = await sb.rpc('devolver_solicitud', { p_hito: id, p_motivo: str(fd, 'motivo') })
+  if (error) return { ok: false, error: traducir(error.message) }
+  P(id).forEach((p) => revalidatePath(p))
+  return { ok: true, mensaje: 'Solicitud devuelta al solicitante' }
+}
+
+// ───────── Co-creación: ficha del evento ─────────
+export async function guardarFichaEvento(id: string, fd: FormData): Promise<Resultado> {
+  return actualizar((sb) => sb.from('fichas').update({
+    concepto: str(fd, 'concepto'), objetivo_participacion: str(fd, 'objetivo_participacion'), rol_dropi: str(fd, 'rol_dropi'),
+    aporte_pr: str(fd, 'aporte_pr'), aporte_marketing: str(fd, 'aporte_marketing'), aporte_datos: str(fd, 'aporte_datos'),
+  }).eq('hito_id', id).select('hito_id'), P(id))
+}
+
+// ───────── Socialización ─────────
+export async function guardarSocializacion(id: string, fd: FormData): Promise<Resultado> {
+  return actualizar((sb) => sb.from('socializaciones').update({ fecha_reunion: str(fd, 'fecha_reunion'), acta: str(fd, 'acta') }).eq('hito_id', id).select('hito_id'), P(id))
+}
+
+export async function darVistoBueno(id: string, area: 'financiero' | 'solicitante' | 'pr', ok: boolean): Promise<Resultado> {
+  const sb = await createClient()
+  const { error } = await sb.rpc('dar_visto_bueno', { p_hito: id, p_area: area, p_ok: ok })
+  if (error) return { ok: false, error: traducir(error.message) }
+  P(id).forEach((p) => revalidatePath(p))
+  return { ok: true, mensaje: ok ? 'Visto bueno registrado' : 'Visto bueno retirado' }
+}
+
+export async function agregarAsistente(id: string, fd: FormData): Promise<Resultado> {
+  const n = str(fd, 'nombre')
+  if (!n) return { ok: false, error: 'Escribe el nombre de la persona' }
+  return escribir((sb) => sb.from('asistentes_evento').insert({
+    hito_id: id, nombre: n, cargo: str(fd, 'cargo'), area: str(fd, 'area'), funcion: str(fd, 'funcion'),
+    viaticos: num(fd, 'viaticos') ?? 0, moneda: str(fd, 'moneda') ?? 'COP',
+  }), P(id), 'Persona agregada')
+}
+export async function borrarAsistente(id: string, item: string): Promise<Resultado> {
+  return escribir((sb) => sb.from('asistentes_evento').delete().eq('id', item), P(id), 'Persona quitada')
+}
+
+// ───────── Cronograma (socialización y operación) ─────────
+export async function agregarCronograma(id: string, fd: FormData): Promise<Resultado> {
+  const a = str(fd, 'actividad'), f = str(fd, 'fecha')
+  if (!a || !f) return { ok: false, error: 'Indica la actividad y la fecha' }
+  return escribir((sb) => sb.from('cronograma_items').insert({ hito_id: id, actividad: a, fecha: f, responsable: str(fd, 'responsable') }), P(id), 'Actividad agregada')
+}
+export async function actualizarCronograma(id: string, item: string, fd: FormData): Promise<Resultado> {
+  return actualizar((sb) => sb.from('cronograma_items').update({ completo: flag(fd, 'completo') }).eq('id', item).select('id'), P(id))
+}
+export async function borrarCronograma(id: string, item: string): Promise<Resultado> {
+  return escribir((sb) => sb.from('cronograma_items').delete().eq('id', item), P(id), 'Actividad quitada')
+}
+
+// ───────── Requerimientos (Marketing y otras áreas) ─────────
+export async function actualizarRequerimiento(id: string, item: string, fd: FormData): Promise<Resultado> {
+  return actualizar((sb) => sb.from('requerimientos').update({ estado: str(fd, 'estado') }).eq('id', item).select('id'), P(id))
+}
+export async function agregarRequerimiento(id: string, fd: FormData): Promise<Resultado> {
+  const t = str(fd, 'titulo')
+  if (!t) return { ok: false, error: 'Escribe el requerimiento' }
+  return escribir((sb) => sb.from('requerimientos').insert({ hito_id: id, area: str(fd, 'area') ?? 'marketing', titulo: t, detalle: str(fd, 'detalle') }), P(id), 'Requerimiento agregado')
+}
+
+// ───────── Informe y ROI ─────────
+export async function registrarCostoReal(id: string, fd: FormData): Promise<Resultado> {
+  const sb = await createClient()
+  const { error } = await sb.rpc('registrar_costo_real', { p_hito: id, p_valor: num(fd, 'costo_real') })
+  if (error) return { ok: false, error: traducir(error.message) }
+  P(id).forEach((p) => revalidatePath(p)); revalidatePath('/tablero')
+  return { ok: true, mensaje: 'Costo real registrado' }
 }

@@ -1,29 +1,22 @@
 import Link from 'next/link'
 import { MapPin } from 'lucide-react'
-import { EjeChip, ICONOS, SemaforoDot, cn } from '@/components/ui'
+import { EjeChip, SemaforoDot, cn } from '@/components/ui'
 import { rangoFechas } from '@/lib/fechas'
-import { puntosProgreso } from '@/lib/progreso'
+import { pasosFlujo } from '@/lib/progreso'
 import { NOMBRE_ETAPA } from '@/lib/constants'
 import type { Eje, Hito } from '@/lib/types'
 
-export function Progreso({ hito }: { hito: Pick<Hito, 'hito_etapas'> }) {
+export function Progreso({ hito }: { hito: Pick<Hito, 'hito_etapas' | 'etapa_id'> }) {
+  const pasos = pasosFlujo(hito.hito_etapas, hito.etapa_id)
   return (
-    <ul className="flex items-center gap-1.5" aria-label="Progreso de los 4 movilizadores">
-      {puntosProgreso(hito.hito_etapas).map((p) => {
-        const Icon = ICONOS[p.icono]!
-        return (
-          <li key={p.id} title={`${p.nombre}: ${p.estado}`}
-            className={cn('grid h-7 w-7 place-items-center rounded-full border text-[10px]',
-              p.estado === 'hecho' && 'border-transparent bg-brand-gradient text-bg',
-              p.estado === 'actual' && 'border-brand text-brand-light shadow-glow',
-              p.estado === 'pendiente' && 'border-line-strong text-ink-off',
-              p.estado === 'omitido' && 'border-dashed border-line text-ink-off opacity-50')}>
-            <Icon size={13} strokeWidth={2} />
-            <span className="sr-only">{p.nombre}: {p.estado}</span>
-          </li>
-        )
-      })}
-    </ul>
+    <ol className="flex items-center gap-1" aria-label={`Progreso: etapa ${hito.etapa_id + 1} de 8`}>
+      {pasos.map((p) => (
+        <li key={p.id} title={`${p.nombre}: ${p.estado === 'hecho' ? 'aprobada' : p.estado === 'actual' ? 'en curso' : 'pendiente'}`}
+          className={cn('h-1.5 w-4 rounded-full', p.estado === 'hecho' && 'bg-brand-gradient', p.estado === 'actual' && 'bg-brand shadow-glow', p.estado === 'pendiente' && 'bg-line-strong')}>
+          <span className="sr-only">{p.nombre}: {p.estado}</span>
+        </li>
+      ))}
+    </ol>
   )
 }
 

@@ -1,11 +1,13 @@
-export type Rol = 'admin' | 'lider_eventos' | 'doer_eventos' | 'lider_impacto' | 'marcom' | 'datos' | 'consulta'
+export type Rol =
+  | 'admin' | 'lider_eventos' | 'doer_eventos' | 'lider_impacto' | 'marcom' | 'datos' | 'consulta'
+  | 'comercial' | 'posicionamiento' | 'financiero'
 export type Semaforo = 'verde' | 'ambar' | 'rojo'
 export type EstadoHito = 'activo' | 'en_pausa' | 'descartado' | 'cerrado'
 export type EstadoEtapa = 'pendiente' | 'abierta' | 'aprobada' | 'omitida'
 export type TipoHito =
   | 'evento_externo' | 'evento_propio' | 'medios' | 'ranking_premio' | 'gremio_gobierno' | 'accion_social' | 'campana'
 
-export interface Usuario { id: string; nombre: string; email: string; rol: Rol }
+export interface Usuario { id: string; nombre: string; email: string; rol: Rol; ambito?: string | null }
 
 export interface Eje { id: number; slug: string; nombre: string; color: string; kpi: string }
 export interface Pais {
@@ -26,6 +28,11 @@ export interface Hito {
   organizador: string | null; url: string | null; asistentes_estimados: number | null; asistentes_reales: number | null
   moneda: string; etapa_id: number; estado: EstadoHito; motivo_estado: string | null; semaforo: Semaforo
   responsable_id: string | null; puntaje_evaluacion: number | null; fecha_por_confirmar: boolean
+  solicitante_id: string | null; descripcion: string | null; objetivo: string | null
+  tipo_participacion: 'asistente' | 'patrocinador' | 'speaker' | 'stand' | 'organizador' | 'otro' | null
+  contacto_nombre: string | null; contacto_email: string | null; contacto_telefono: string | null; capacidad: number | null
+  solicitado_en: string | null; revision_fecha: string | null; devuelta_motivo: string | null
+  excepcion_plazo_motivo: string | null; aprobado_en: string | null
   hito_paises?: { pais_codigo: string; principal: boolean }[]
   hito_etapas?: HitoEtapa[]
 }

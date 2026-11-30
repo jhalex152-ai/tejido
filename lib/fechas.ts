@@ -1,8 +1,12 @@
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
 
+const BOGOTA = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' })
+
+/** Fecha de calendario: una fecha "2026-12-03" se lee tal cual; una marca de tiempo se pasa a la hora de Bogotá */
 function partes(iso: string) {
-  const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
-  return { y, m: m - 1, d }
+  const dia = iso.length > 10 && iso.includes('T') ? BOGOTA.format(new Date(iso)) : iso.slice(0, 10)
+  const [y, m, d] = dia.split('-').map(Number)
+  return { y: y!, m: m! - 1, d: d! }
 }
 
 /** "13–15 nov", "30 nov – 2 dic", "24 oct" */
@@ -16,6 +20,11 @@ export function rangoFechas(ini: string, fin: string): string {
 export function fechaCorta(iso: string) {
   const a = partes(iso)
   return `${a.d} ${MES[a.m]} ${a.y}`
+}
+
+/** Plazo de una etapa: el sistema guarda el instante en que vence (medianoche al final del último día); se muestra ese último día */
+export function fechaPlazo(iso: string) {
+  return fechaCorta(new Date(new Date(iso).getTime() - 60_000).toISOString())
 }
 
 export function diasHasta(iso: string, hoy = new Date()): number {

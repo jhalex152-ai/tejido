@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { activacion, costoPorLead, cumplimientoMeta, semaforoMeta, tasaCalificacion, tasaCaptura, convertir } from '@/lib/kpis'
 import { rangoFechas, limitesTrimestre, trimestreDe } from '@/lib/fechas'
-import { puntosProgreso } from '@/lib/progreso'
 
 describe('fórmulas de medición (PRD §6)', () => {
   // Ejemplo del PRD: 100.000 asistentes, audiencia Proveedores 2.000, 400 capturados, 180 calificados
@@ -49,15 +48,5 @@ describe('fechas y progreso', () => {
   it('trimestres', () => {
     expect(trimestreDe('2026-11-13')).toBe('2026-Q4')
     expect(limitesTrimestre('2026-Q4')).toEqual({ ini: '2026-10-01', fin: '2026-12-31' })
-  })
-  it('4 puntos de progreso y etapas omitidas', () => {
-    const etapas = [
-      { etapa_id: 2, estado: 'aprobada' as const, vence_en: null },
-      { etapa_id: 3, estado: 'abierta' as const, vence_en: null },
-      { etapa_id: 4, estado: 'omitida' as const, vence_en: null },
-      { etapa_id: 5, estado: 'omitida' as const, vence_en: null },
-      { etapa_id: 6, estado: 'pendiente' as const, vence_en: null },
-    ]
-    expect(puntosProgreso(etapas).map((p) => p.estado)).toEqual(['hecho', 'actual', 'omitido', 'pendiente'])
   })
 })

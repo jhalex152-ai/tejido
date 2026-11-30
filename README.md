@@ -76,7 +76,9 @@ alerta de país sin hitos y log inmutable.
 
 ```bash
 TEST_PW=… BASE_URL=http://localhost:3100 node tests/e2e/smoke.mjs         # recorre las pantallas por rol
-TEST_PW=… node tests/e2e/ciclo.mjs                                        # un hito de Radar a Cierre, cada rol en su pantalla (34 pasos)
+STOP=1 TEST_PW=… node tests/e2e/ciclo.mjs                                 # solicitud (comercial) hasta la revisión del miércoles
+ID=… NOMBRE=… TEST_PW=… node tests/e2e/ciclo.mjs                           # revisión, ficha, socialización, aprobación y operación
+ID=… NOMBRE=… TEST_PW=… node tests/e2e/ciclo-cierre.mjs                   # realización, informe y ROI
 TEST_PW=… node tests/e2e/movil-kanban.mjs                                 # 360 px sin desbordes y arrastre del kanban
 ```
 
@@ -90,3 +92,17 @@ TEST_PW=… node tests/e2e/movil-kanban.mjs                                 # 36
 - **Logo:** `public/brand/dropi-horizontal.svg` y `isotipo.png` se descargaron del sitio dropi.co. Si tienen el SVG de la presentación del área, reemplázalo ahí.
 - **Acceso con contraseña** (además de Google y enlace mágico): sirve para pruebas y para quien no use Google. No abre el registro: la cuenta debe estar invitada por un administrador. Si no lo quieren, borra el formulario de `app/(auth)/login/login-form.tsx`.
 - Una cuenta con rol `datos`/`marcom` ve el tablero; el costo por lead solo se calcula si el rol puede leer `presupuestos`.
+
+
+## Flujo de solicitud de eventos (8 etapas)
+
+1. **Solicitud** — la hacen los roles externos *Comercial* (Colombia / otros países) y *Posicionamiento*; el evento debe empezar 1 mes o más después (excepción solo del admin, con motivo). Ven y gestionan únicamente sus solicitudes.
+2. **Revisión semanal** — cada miércoles, solo el área de Eventos (entendimiento, viabilidad, factibilidad). Lo enviado hasta el martes entra al miércoles de esa semana; después, al siguiente.
+3. **Co-creación y ficha** — máximo 3 días hábiles: concepto, presupuesto y viáticos.
+4. **Socialización** — 1 día hábil después: personas que van, viáticos, cronograma y vistos buenos de Financiero, solicitante y PR.
+5. **Aprobación** — solo admin; entra al calendario y se crea el requerimiento a Marketing.
+6. **Operación y seguimiento** — cronograma, stand y checklist con el solicitante.
+7. **Realización** — datos y material audiovisual.
+8. **Informe y ROI** — ROI = (retorno − costo real) / costo real.
+
+Migraciones nuevas: `0006_roles_nuevos`, `0007_flujo_solicitud`, `0008_costo_real`. Los roles nuevos se invitan desde Admin → Usuarios; los festivos se cargan en Admin → Festivos.

@@ -4,21 +4,27 @@ import { createClient } from '@/lib/supabase/server'
 import { getCatalogos } from '@/lib/data'
 import { ActionForm, ActionButton } from '@/components/forms/action-form'
 import { Field, PageHeader, cn } from '@/components/ui'
-import { NOMBRE_ETAPA, PRIORIDAD_LABEL, ROL_LABEL, TIPO_LABEL } from '@/lib/constants'
+import { NOMBRE_ETAPA, PRIORIDAD_LABEL, ROL_LABEL, ROLES_EXTERNOS, ROLES_INTERNOS, TIPO_LABEL } from '@/lib/constants'
 import { fechaCorta } from '@/lib/fechas'
 import {
-  actualizarPais, actualizarUsuario, agregarPlantilla, borrarMeta, borrarPlantilla, borrarVocero, guardarMeta, guardarMoneda,
+  actualizarPais, actualizarUsuario, agregarFestivo, agregarPlantilla, borrarFestivo, borrarMeta, borrarPlantilla, borrarVocero, guardarMeta, guardarMoneda,
   guardarUmbrales, guardarVerticalCatalogo, guardarVocero, invitar, quitarInvitacion,
 } from './actions'
 import type { Rol } from '@/lib/types'
 
 const SECCIONES = [
   ['usuarios', 'Usuarios'], ['paises', 'Países'], ['verticales', 'Verticales'], ['voceros', 'Voceros'], ['monedas', 'Monedas'],
-  ['umbrales', 'Umbrales y metas'], ['plantillas', 'Plantillas'], ['auditoria', 'Auditoría'],
+  ['umbrales', 'Umbrales y metas'], ['festivos', 'Festivos'], ['plantillas', 'Plantillas'], ['auditoria', 'Auditoría'],
 ] as const
 
 const RolSelect = ({ name, def, id }: { name: string; def?: string; id?: string }) => (
-  <select id={id} name={name} aria-label="Rol" defaultValue={def} className="field">{(Object.keys(ROL_LABEL) as Rol[]).map((r) => <option key={r} value={r}>{ROL_LABEL[r]}</option>)}</select>
+  <select id={id} name={name} aria-label="Rol" defaultValue={def} className="field">
+    <optgroup label="Equipo interno">{ROLES_INTERNOS.map((r) => <option key={r} value={r}>{ROL_LABEL[r]}</option>)}<option value="consulta">{ROL_LABEL.consulta}</option></optgroup>
+    <optgroup label="Solicitantes externos">{ROLES_EXTERNOS.map((r) => <option key={r} value={r}>{ROL_LABEL[r]}</option>)}</optgroup>
+  </select>
+)
+const AmbitoSelect = ({ def, id }: { def?: string | null; id?: string }) => (
+  <select id={id} name="ambito" aria-label="Ámbito del rol comercial" defaultValue={def ?? 'Colombia'} className="field"><option>Colombia</option><option>Otros países</option></select>
 )
 
 export default async function Admin({ searchParams }: { searchParams: Promise<{ s?: string }> }) {
@@ -39,7 +45,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
 
       {s === 'usuarios' && await (async () => {
         const [{ data: perfiles }, { data: invs }] = await Promise.all([
-          sb.from('profiles').select('id,nombre,email,rol,activo').order('nombre'),
+          sb.from('profiles').select('id,nombre,email,rol,activo,ambito').order('nombre'),
           sb.from('invitaciones').select('*').is('aceptada_en', null).order('creado_en', { ascending: false }),
         ])
         return (
@@ -50,7 +56,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
                   <ActionForm action={actualizarUsuario.bind(null, p.id)} submit="Guardar" outline>
                     <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-semibold">{p.nombre}{p.id === u.id && <span className="ml-2 chip-brand">tú</span>}</p><p className="text-[13px] text-ink-muted">{p.email}</p></div>
                       <label className="flex min-h-[44px] items-center gap-2 text-[14px]"><input type="checkbox" name="activo" defaultChecked={p.activo} className="h-5 w-5 accent-[#FF6F20]" />Activo</label></div>
-                    <div className="grid gap-3 md:grid-cols-[240px_1fr]"><RolSelect name="rol" def={p.rol} /><input name="motivo" required aria-label="Motivo del cambio" placeholder="Motivo del cambio (queda en el log)" className="field" /></div>
+                    <div className="grid gap-3 md:grid-cols-[240px_160px_1fr]"><RolSelect name="rol" def={p.rol} /><AmbitoSelect def={p.ambito} /><input name="motivo" required aria-label="Motivo del cambio" placeholder="Motivo del cambio (queda en el log)" className="field" /></div>
                   </ActionForm>
                 </div>
               ))}
@@ -62,10 +68,11 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
                   <Field label="Correo" htmlFor="inv-e"><input id="inv-e" type="email" name="email" required className="field" /></Field>
                   <Field label="Nombre" htmlFor="inv-n"><input id="inv-n" name="nombre" className="field" /></Field>
                   <Field label="Rol" htmlFor="inv-r"><RolSelect id="inv-r" name="rol" def="consulta" /></Field>
+                  <Field label="Ámbito (solo rol Comercial)" htmlFor="inv-a" hint="Colombia u otros países"><AmbitoSelect id="inv-a" /></Field>
                 </ActionForm></section>
               <section className="card"><h2 className="mb-3 text-lg">Invitaciones pendientes</h2>
                 <ul className="space-y-2 text-[14px]">{(invs ?? []).map((i) => (
-                  <li key={i.email} className="flex items-center justify-between gap-2"><span>{i.email}<span className="block text-[12px] text-ink-muted">{ROL_LABEL[i.rol as Rol]}</span></span>
+                  <li key={i.email} className="flex items-center justify-between gap-2"><span>{i.email}<span className="block text-[12px] text-ink-muted">{ROL_LABEL[i.rol as Rol]}{i.ambito ? ` · ${i.ambito}` : ''}</span></span>
                     <ActionButton action={quitarInvitacion.bind(null, i.email)} className="text-[12px] text-ink-muted underline">Quitar</ActionButton></li>))}
                   {(invs ?? []).length === 0 && <li className="text-ink-muted">Ninguna.</li>}</ul></section>
             </aside>
@@ -161,12 +168,32 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
         )
       })()}
 
+      {s === 'festivos' && await (async () => {
+        const { data } = await sb.from('festivos').select('fecha,nombre').order('fecha')
+        return (
+          <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
+            <section className="space-y-2">
+              <p className="max-w-3xl text-[14px] text-ink-muted">Los plazos de la ficha (3 días hábiles) y de la socialización (1 día hábil) cuentan de lunes a viernes. Agrega aquí los festivos para que no cuenten como días hábiles.</p>
+              {(data ?? []).map((f) => (
+                <div key={f.fecha} className="card !p-3 flex items-center justify-between gap-3"><p className="text-[14px]"><b>{fechaCorta(f.fecha)}</b> · {f.nombre}</p>
+                  <ActionButton action={borrarFestivo.bind(null, f.fecha)} className="text-[12px] text-ink-muted underline">Quitar</ActionButton></div>))}
+              {(data ?? []).length === 0 && <p className="text-ink-muted">Todavía no hay festivos cargados: solo se excluyen sábados y domingos.</p>}
+            </section>
+            <aside className="card h-fit"><h2 className="mb-3 text-lg">Nuevo festivo</h2>
+              <ActionForm action={agregarFestivo} submit="Agregar" reset>
+                <Field label="Fecha" htmlFor="fe-f"><input id="fe-f" type="date" name="fecha" required className="field" /></Field>
+                <Field label="Nombre" htmlFor="fe-n"><input id="fe-n" name="nombre" required className="field" placeholder="Batalla de Boyacá" /></Field>
+              </ActionForm></aside>
+          </div>
+        )
+      })()}
+
       {s === 'plantillas' && await (async () => {
         const { data } = await sb.from('plantillas_entregables').select('*').order('etapa_id').order('orden')
         return (
           <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
             <section className="space-y-2">
-              <p className="max-w-3xl text-[14px] text-ink-muted">Entregables adicionales por tipo de hito y etapa. Los obligatorios bloquean la compuerta. Aplican a los hitos nuevos.</p>
+              <p className="max-w-3xl text-[14px] text-ink-muted">Entregables adicionales por tipo de evento y etapa. Los obligatorios bloquean la aprobación de la etapa. Aplican a las solicitudes nuevas.</p>
               {(data ?? []).map((p) => (
                 <div key={p.id} className="card !p-3 flex items-center justify-between gap-3"><div><p className="text-[14px] font-medium">{p.nombre}{p.obligatorio && <span className="ml-1 text-brand-light">*</span>}</p>
                   <p className="text-[12px] text-ink-muted">{NOMBRE_ETAPA[p.etapa_id]} · {p.tipo_hito ? TIPO_LABEL[p.tipo_hito as keyof typeof TIPO_LABEL] : 'Todos los tipos'}</p></div>

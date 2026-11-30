@@ -1,11 +1,11 @@
 import Link from 'next/link'
-import { requireStaff } from '@/lib/auth'
+import { requireConAcceso } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { Empty, PageHeader, cn } from '@/components/ui'
 import { marcarLeidas } from './actions'
 
 export default async function Notificaciones() {
-  await requireStaff()
+  await requireConAcceso()
   const sb = await createClient()
   const { data } = await sb.from('notificaciones').select('*').order('creado_en', { ascending: false }).limit(100)
   const sinLeer = (data ?? []).filter((n) => !n.leida).length

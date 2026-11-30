@@ -3,20 +3,20 @@ import Link from 'next/link'
 import { Bell } from 'lucide-react'
 import { requireUsuario } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
-import { NAV_POR_ROL } from '@/lib/permisos'
+import { NAV_POR_ROL, esExterno } from '@/lib/permisos'
 import { ROL_LABEL } from '@/lib/constants'
 import { Avatar } from '@/components/ui'
 import { BottomNav, MasMenu, Sidebar } from '@/components/shell/nav-links'
 
-const MOVIL = ['/inicio', '/calendario', '/hitos', '/paises']
+const MOVIL = ['/inicio', '/calendario', '/hitos', '/paises', '/hitos/nuevo']
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const u = await requireUsuario()
   const supabase = await createClient()
   const { count } = await supabase.from('notificaciones').select('id', { count: 'exact', head: true }).eq('leida', false)
   const items = NAV_POR_ROL(u.rol)
-  const principales = u.rol === 'consulta' ? items : items.filter((i) => MOVIL.includes(i.href))
-  const resto = u.rol === 'consulta' ? [] : items.filter((i) => !MOVIL.includes(i.href))
+  const principales = u.rol === 'consulta' || esExterno(u.rol) ? items : items.filter((i) => MOVIL.includes(i.href))
+  const resto = u.rol === 'consulta' || esExterno(u.rol) ? [] : items.filter((i) => !MOVIL.includes(i.href))
 
   return (
     <div className="min-h-dvh bg-bg">
@@ -30,7 +30,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <Avatar nombre={u.nombre} />
           <div className="min-w-0 flex-1">
             <p className="truncate text-[14px] font-medium">{u.nombre}</p>
-            <p className="truncate text-[12px] text-ink-muted">{ROL_LABEL[u.rol]}</p>
+            <p className="truncate text-[12px] text-ink-muted">{ROL_LABEL[u.rol]}{u.ambito ? ` · ${u.ambito}` : ''}</p>
           </div>
           <form action="/auth/signout" method="post"><button className="text-[12px] text-ink-muted underline hover:text-ink">Salir</button></form>
         </div>

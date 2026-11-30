@@ -97,5 +97,5 @@ export async function borrarPublicacion(id: string, pub: string): Promise<Result
 // ───────── Cierre ─────────
 export async function guardarCierre(id: string, fd: FormData): Promise<Resultado> {
   const aprendizajes = [1, 2, 3].map((n) => str(fd, `aprendizaje_${n}`) ?? '')
-  return actualizar((sb) => sb.from('cierres').update({ aprendizajes, notas: str(fd, 'notas') }).eq('hito_id', id).select('hito_id'), P(id))
+  return actualizar((sb) => sb.from('cierres').update({ aprendizajes, notas: str(fd, 'notas'), retorno_valor: num(fd, 'retorno_valor'), retorno_notas: str(fd, 'retorno_notas') }).eq('hito_id', id).select('hito_id'), [...P(id), '/tablero'])
 }

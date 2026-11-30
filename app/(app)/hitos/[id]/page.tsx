@@ -1,33 +1,36 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { AlertTriangle, Calendar, ExternalLink, MapPin } from 'lucide-react'
-import { requireStaff } from '@/lib/auth'
+import { AlertTriangle, Calendar, CheckCircle2, ExternalLink, MapPin } from 'lucide-react'
+import { requireConAcceso } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { HITO_SELECT, getCatalogos } from '@/lib/data'
-import { EjeChip, ICONOS, SemaforoDot, cn } from '@/components/ui'
-import { MOVILIZADORES, NOMBRE_ETAPA, TIPO_LABEL } from '@/lib/constants'
-import { fechaCorta, horaConZona, rangoFechas } from '@/lib/fechas'
-import { puntosProgreso } from '@/lib/progreso'
-import { puedeEscribir, puedeLeer, verAuditoria } from '@/lib/permisos'
+import { EjeChip, SemaforoDot, cn } from '@/components/ui'
+import { ETAPAS_FLUJO, NOMBRE_ETAPA, ROL_LABEL, TIPO_LABEL } from '@/lib/constants'
+import { fechaCorta, fechaPlazo, horaConZona, rangoFechas } from '@/lib/fechas'
+import { fechaLarga } from '@/lib/flujo'
+import { pasosFlujo } from '@/lib/progreso'
+import { esExterno, puedeEscribir, puedeLeer, verAuditoria, type Modulo } from '@/lib/permisos'
 import type { Hito } from '@/lib/types'
 import { AprobarCompuerta } from './aprobar'
 import { Resumen } from './tabs/resumen'
-import { Evaluacion } from './tabs/evaluacion'
-import { Datos } from './tabs/datos'
-import { Narrativa } from './tabs/narrativa'
-import { Evento } from './tabs/evento'
+import { Revision } from './tabs/revision'
+import { Ficha } from './tabs/ficha'
+import { Socializacion } from './tabs/socializacion'
+import { Operacion } from './tabs/operacion'
 import { Captura } from './tabs/captura'
 import { Social } from './tabs/social'
-import { Medios } from './tabs/medios'
-import { Cierre } from './tabs/cierre'
+import { Realizacion } from './tabs/realizacion'
+import { Informe } from './tabs/informe'
 import { Actividad } from './tabs/actividad'
 
-const TAB_DE_ETAPA: Record<number, string> = { 0: 'resumen', 1: 'evaluacion', 2: 'datos', 3: 'narrativa', 4: 'evento', 5: 'evento', 6: 'medios', 7: 'cierre' }
+const TAB_DE_ETAPA: Record<number, string> = { 0: 'resumen', 1: 'revision', 2: 'ficha', 3: 'socializacion', 4: 'resumen', 5: 'operacion', 6: 'realizacion', 7: 'informe' }
+const MODULO_ETAPA: Modulo[] = ['ficha', 'revision', 'cocreacion', 'socializacion', 'aprobacion', 'evento', 'realizacion', 'cierre']
+const ETIQUETA_APROBAR: Record<number, string> = { 0: 'Enviar solicitud a revisión', 1: 'Aprobar la revisión', 2: 'Aprobar la ficha del evento', 3: 'Pasar a aprobación', 4: 'Aprobar el evento', 5: 'Pasar a la realización', 6: 'Cerrar la realización', 7: 'Cerrar el informe' }
 
-export default async function DetalleHito({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
-  const u = await requireStaff()
+export default async function DetalleHito({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; enviada?: string; borrador?: string }> }) {
+  const u = await requireConAcceso()
   const { id } = await params
-  const { tab: tabParam } = await searchParams
+  const { tab: tabParam, enviada, borrador } = await searchParams
   const sb = await createClient()
   const { data } = await sb.from('hitos').select(HITO_SELECT).eq('id', id).maybeSingle()
   if (!data) notFound()
@@ -45,30 +48,45 @@ export default async function DetalleHito({ params, searchParams }: { params: Pr
   const pPrincipal = cat.paises.find((p) => p.codigo === paises[0]?.pais_codigo)
   const hora = horaConZona(hito.fecha_inicio, hito.hora_inicio, pPrincipal?.zona_horaria ?? null)
   const hitoEtapaActual = hito.hito_etapas?.find((e) => e.etapa_id === hito.etapa_id)
+  const externo = esExterno(u.rol)
 
   const tabs = [
-    { k: 'resumen', t: 'Resumen', ver: true },
-    { k: 'evaluacion', t: 'Evaluación', ver: puedeLeer(u.rol, 'evaluacion') },
-    { k: 'datos', t: 'Datos', ver: puedeLeer(u.rol, 'datos') },
-    { k: 'narrativa', t: 'Narrativa', ver: puedeLeer(u.rol, 'narrativa') },
-    { k: 'evento', t: 'Evento', ver: puedeLeer(u.rol, 'evento') && (tipo.es_evento || tipo.es_social) },
-    { k: 'captura', t: 'Captura', ver: puedeLeer(u.rol, 'captura') && tipo.usa_captura },
-    { k: 'social', t: 'Social', ver: puedeLeer(u.rol, 'social') && (tipo.es_social || hito.eje_id === 4) },
-    { k: 'medios', t: 'Medios', ver: puedeLeer(u.rol, 'medios') },
-    { k: 'cierre', t: 'Cierre', ver: puedeLeer(u.rol, 'cierre') },
+    { k: 'resumen', t: 'Solicitud', ver: true },
+    { k: 'revision', t: 'Revisión', ver: puedeLeer(u.rol, 'revision') },
+    { k: 'ficha', t: 'Ficha del evento', ver: puedeLeer(u.rol, 'cocreacion') },
+    { k: 'socializacion', t: 'Socialización', ver: puedeLeer(u.rol, 'socializacion') },
+    { k: 'operacion', t: 'Operación', ver: puedeLeer(u.rol, 'cronograma') },
+    { k: 'captura', t: 'Captura de leads', ver: puedeLeer(u.rol, 'captura') && tipo.usa_captura },
+    { k: 'social', t: 'Social', ver: puedeLeer(u.rol, 'social') && (tipo.es_social || hito.eje_id === 4) && !externo },
+    { k: 'realizacion', t: 'Realización', ver: puedeLeer(u.rol, 'realizacion') },
+    { k: 'informe', t: 'Informe y ROI', ver: puedeLeer(u.rol, 'cierre') },
     { k: 'actividad', t: 'Actividad', ver: verAuditoria(u.rol) },
   ].filter((t) => t.ver)
   const tab = tabs.some((t) => t.k === tabParam) ? tabParam! : 'resumen'
 
-  const puedeAprobar = hito.estado === 'activo' && etapa.roles_aprobadores.includes(u.rol) && u.rol !== 'admin'
-    ? puedeEscribir(u.rol, ({ 0: 'ficha', 1: 'evaluacion', 2: 'datos', 3: 'narrativa', 4: 'evento', 5: 'evento', 6: 'medios', 7: 'cierre' } as const)[hito.etapa_id as 0])
-    : false
   const esAdmin = u.rol === 'admin'
+  const puedeAprobar = hito.estado === 'activo' && etapa.roles_aprobadores.includes(u.rol) && u.rol !== 'admin'
+    && puedeEscribir(u.rol, MODULO_ETAPA[hito.etapa_id]!, hito.etapa_id)
   const props = { hito, u, cat, tipo }
+  const pasos = pasosFlujo(hito.hito_etapas, hito.etapa_id)
 
   return (
     <div className="mx-auto max-w-6xl">
-      <Link href="/hitos" className="inline-flex min-h-[44px] items-center text-[13px] text-ink-muted hover:text-ink">← Hitos</Link>
+      <Link href="/hitos" className="inline-flex min-h-[44px] items-center text-[13px] text-ink-muted hover:text-ink">← {externo ? 'Mis solicitudes' : 'Eventos'}</Link>
+
+      {enviada && (
+        <div role="status" className="mb-4 flex items-start gap-3 rounded-card border border-sem-green/40 bg-sem-green/10 p-4">
+          <CheckCircle2 className="mt-0.5 shrink-0 text-sem-green" size={18} />
+          <div><p className="font-semibold text-sem-green">Solicitud enviada</p>
+            <p className="text-[14px] text-ink-soft">El área de Eventos la revisa el {hito.revision_fecha ? fechaLarga(hito.revision_fecha) : 'próximo miércoles'}. Te avisamos por aquí cuando avance.</p></div>
+        </div>
+      )}
+      {borrador && (
+        <div role="status" className="mb-4 flex items-start gap-3 rounded-card border border-sem-amber/40 bg-sem-amber/10 p-4">
+          <AlertTriangle className="mt-0.5 shrink-0 text-sem-amber" size={18} />
+          <div><p className="font-semibold text-sem-amber">Guardada como borrador</p><p className="text-[14px] text-ink-soft">Falta información para enviarla a la revisión: mira la lista de abajo, complétala y envíala.</p></div>
+        </div>
+      )}
 
       <header className="card-raised mt-2">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -78,7 +96,7 @@ export default async function DetalleHito({ params, searchParams }: { params: Pr
           </div>
           <div className="flex items-center gap-2">
             <SemaforoDot valor={hito.semaforo} label />
-            {hito.estado !== 'activo' && <span className="chip-brand">{hito.estado === 'en_pausa' ? 'En pausa' : hito.estado === 'cerrado' ? 'Cerrado' : 'Descartado'}</span>}
+            {hito.estado !== 'activo' && <span className="chip-brand">{hito.estado === 'en_pausa' ? 'En pausa' : hito.estado === 'cerrado' ? 'Cerrado' : 'Rechazado'}</span>}
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[14px] text-ink-soft">
@@ -89,22 +107,16 @@ export default async function DetalleHito({ params, searchParams }: { params: Pr
         <div className="mt-3 flex flex-wrap gap-1.5">
           {paises.map((p) => <span key={p.pais_codigo} className={cn('chip', p.principal && 'border-brand/60 text-ink')}>{cat.paises.find((c) => c.codigo === p.pais_codigo)?.nombre ?? p.pais_codigo}</span>)}
           {eje && <EjeChip nombre={eje.nombre} color={eje.color} />}
-          {hito.puntaje_evaluacion != null && <span className="chip">Evaluación {hito.puntaje_evaluacion}/30</span>}
+          {hito.aprobado_en && <span className="chip-brand">Aprobado · en el calendario</span>}
         </div>
 
-        <ol className="mt-5 grid grid-cols-2 gap-2 md:grid-cols-4" aria-label="Los 4 movilizadores">
-          {puntosProgreso(hito.hito_etapas).map((p, i) => {
-            const Icon = ICONOS[p.icono]!
-            return (
-              <li key={p.id} className={cn('flex items-center gap-3 rounded-box border p-3',
-                p.estado === 'hecho' && 'border-brand/50 bg-[rgba(255,111,32,0.08)]', p.estado === 'actual' && 'border-brand shadow-glow',
-                p.estado === 'pendiente' && 'border-line', p.estado === 'omitido' && 'border-dashed border-line opacity-50')}>
-                <span className={cn('grid h-9 w-9 place-items-center rounded-full', p.estado === 'hecho' ? 'bg-brand-gradient text-bg' : 'bg-surface-muted text-brand-light')}><Icon size={16} /></span>
-                <div><p className="text-[11px] uppercase tracking-wider text-ink-muted">{i + 1} · {MOVILIZADORES[i]!.nombre}</p>
-                  <p className="text-[13px] font-medium">{({ hecho: 'Aprobado', actual: 'En curso', pendiente: 'Pendiente', omitido: 'No aplica' })[p.estado]}</p></div>
-              </li>
-            )
-          })}
+        <ol className="mt-5 grid grid-cols-4 gap-2 md:grid-cols-8" aria-label="Etapas del flujo">
+          {pasos.map((p) => (
+            <li key={p.id} className={cn('rounded-box border px-2 py-2 text-center', p.estado === 'hecho' && 'border-brand/50 bg-[rgba(255,111,32,0.08)]', p.estado === 'actual' && 'border-brand shadow-glow', p.estado === 'pendiente' && 'border-line')}>
+              <p className={cn('text-[11px] font-bold', p.estado === 'pendiente' ? 'text-ink-faint' : 'text-brand-light')}>{p.estado === 'hecho' ? '✓' : p.id + 1}</p>
+              <p className={cn('truncate text-[11px] font-medium', p.estado === 'pendiente' ? 'text-ink-muted' : 'text-ink')} title={p.nombre}>{p.corto}</p>
+            </li>
+          ))}
         </ol>
       </header>
 
@@ -112,25 +124,27 @@ export default async function DetalleHito({ params, searchParams }: { params: Pr
         <section className="mt-4 rounded-card border border-line bg-surface p-5" aria-labelledby="compuerta">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="eyebrow">Etapa {etapa.orden} · {etapa.nombre}</p>
-              <h2 id="compuerta" className="text-lg">{faltantes.length === 0 ? 'La compuerta está lista para aprobar' : `Falta${faltantes.length > 1 ? 'n' : ''} ${faltantes.length} cosa${faltantes.length > 1 ? 's' : ''} para la compuerta`}</h2>
+              <p className="eyebrow">Etapa {etapa.orden + 1} de 8 · {etapa.nombre}</p>
+              <h2 id="compuerta" className="text-lg">
+                {faltantes.length === 0 ? (hito.etapa_id === 0 ? 'La solicitud está lista para enviar' : 'Esta etapa está lista para aprobar') : `Falta${faltantes.length > 1 ? 'n' : ''} ${faltantes.length} cosa${faltantes.length > 1 ? 's' : ''} para pasar a la siguiente etapa`}
+              </h2>
             </div>
-            {hitoEtapaActual?.vence_en && <p className="text-[13px] text-ink-muted">Plazo sugerido: {fechaCorta(hitoEtapaActual.vence_en)}</p>}
+            {hitoEtapaActual?.vence_en && <p className="text-[13px] text-ink-muted">Plazo: {fechaPlazo(hitoEtapaActual.vence_en)}</p>}
           </div>
-          {etapa.descripcion && <p className="mt-1 text-[13px] text-ink-muted">Compuerta: {etapa.descripcion}</p>}
+          {etapa.descripcion && <p className="mt-1 text-[13px] text-ink-muted">{etapa.descripcion}</p>}
           {faltantes.length > 0 && (
             <ul className="mt-3 space-y-1.5">
               {faltantes.map((f) => (
                 <li key={f} className="flex items-start gap-2 text-[14px]">
                   <AlertTriangle size={15} className="mt-0.5 shrink-0 text-sem-amber" />
-                  <Link href={`/hitos/${id}?tab=${TAB_DE_ETAPA[hito.etapa_id]}`} className="underline decoration-line-strong underline-offset-2 hover:decoration-brand">{f}</Link>
+                  <Link href={`/hitos/${id}?tab=${TAB_DE_ETAPA[hito.etapa_id]}`} className="inline-flex min-h-[44px] items-center underline decoration-line-strong underline-offset-2 hover:decoration-brand md:min-h-0">{f}</Link>
                 </li>
               ))}
             </ul>
           )}
           <div className="mt-4">
-            <AprobarCompuerta id={id} etapa={NOMBRE_ETAPA[hito.etapa_id]!} puedeAprobar={puedeAprobar || (esAdmin)} esAdmin={esAdmin} hayFaltantes={faltantes.length > 0} />
-            {!puedeAprobar && !esAdmin && <p className="text-[13px] text-ink-muted">La compuerta de {etapa.nombre} la aprueba: {etapa.roles_aprobadores.join(', ')}.</p>}
+            <AprobarCompuerta id={id} etapa={NOMBRE_ETAPA[hito.etapa_id]!} etiqueta={ETIQUETA_APROBAR[hito.etapa_id]} puedeAprobar={puedeAprobar || esAdmin} esAdmin={esAdmin} hayFaltantes={faltantes.length > 0} />
+            {!puedeAprobar && !esAdmin && <p className="text-[13px] text-ink-muted">Esta etapa la aprueba: {etapa.roles_aprobadores.map((r) => ROL_LABEL[r]).join(', ')}.</p>}
           </div>
         </section>
       )}
@@ -146,14 +160,14 @@ export default async function DetalleHito({ params, searchParams }: { params: Pr
 
       <div className="mt-6">
         {tab === 'resumen' && <Resumen {...props} />}
-        {tab === 'evaluacion' && <Evaluacion {...props} />}
-        {tab === 'datos' && <Datos {...props} />}
-        {tab === 'narrativa' && <Narrativa {...props} />}
-        {tab === 'evento' && <Evento {...props} />}
+        {tab === 'revision' && <Revision {...props} />}
+        {tab === 'ficha' && <Ficha {...props} />}
+        {tab === 'socializacion' && <Socializacion {...props} />}
+        {tab === 'operacion' && <Operacion {...props} />}
         {tab === 'captura' && <Captura {...props} />}
         {tab === 'social' && <Social {...props} />}
-        {tab === 'medios' && <Medios {...props} />}
-        {tab === 'cierre' && <Cierre {...props} />}
+        {tab === 'realizacion' && <Realizacion {...props} />}
+        {tab === 'informe' && <Informe {...props} />}
         {tab === 'actividad' && <Actividad {...props} />}
       </div>
     </div>

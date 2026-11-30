@@ -1,18 +1,16 @@
-import { MOVILIZADORES } from './constants'
+import { ETAPAS_FLUJO } from './constants'
 import type { HitoEtapa } from './types'
 
-export type PuntoEstado = 'hecho' | 'actual' | 'pendiente' | 'omitido'
+export type PasoEstado = 'hecho' | 'actual' | 'pendiente'
 
-/** 4 puntos de progreso: Datos, Narrativa, Eventos, Medios */
-export function puntosProgreso(etapas: HitoEtapa[] = []): { id: number; nombre: string; icono: string; estado: PuntoEstado }[] {
-  return MOVILIZADORES.map((m) => {
-    const es = etapas.filter((e) => (m.etapas as readonly number[]).includes(e.etapa_id))
-    const vivas = es.filter((e) => e.estado !== 'omitida')
-    let estado: PuntoEstado
-    if (es.length > 0 && vivas.length === 0) estado = 'omitido'
-    else if (vivas.length > 0 && vivas.every((e) => e.estado === 'aprobada')) estado = 'hecho'
-    else if (vivas.some((e) => e.estado === 'abierta' || e.estado === 'aprobada')) estado = 'actual'
-    else estado = 'pendiente'
-    return { id: m.id, nombre: m.nombre, icono: m.icono, estado }
+/** Las 8 etapas del flujo con su estado, para la barra de progreso */
+export function pasosFlujo(etapas: HitoEtapa[] = [], etapaActual?: number): { id: number; nombre: string; corto: string; estado: PasoEstado }[] {
+  return ETAPAS_FLUJO.map((e) => {
+    const he = etapas.find((x) => x.etapa_id === e.id)
+    const estado: PasoEstado = he?.estado === 'aprobada' ? 'hecho' : he?.estado === 'abierta' || e.id === etapaActual ? 'actual' : 'pendiente'
+    return { id: e.id, nombre: e.nombre, corto: e.corto, estado }
   })
 }
+
+/** Porcentaje de avance: etapas aprobadas sobre 8 */
+export const avance = (etapas: HitoEtapa[] = []) => Math.round((etapas.filter((e) => e.estado === 'aprobada').length / ETAPAS_FLUJO.length) * 100)

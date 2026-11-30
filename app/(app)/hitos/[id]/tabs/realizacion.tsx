@@ -5,14 +5,19 @@ import { puedeEscribir } from '@/lib/permisos'
 import { fechaCorta } from '@/lib/fechas'
 import { fmtNum } from '@/lib/kpis'
 import { agregarPublicacion, borrarPublicacion } from '../../actions-captura'
+import { actualizarRequerimiento, agregarRequerimiento } from '../../actions'
 import type { TabProps } from './tipos'
 
 const TONO = { positivo: 'Positivo', neutral: 'Neutral', negativo: 'Negativo' } as const
 
-export async function Medios({ hito, u, cat }: TabProps) {
+export async function Realizacion({ hito, u, cat }: TabProps) {
   const sb = await createClient()
-  const escribe = puedeEscribir(u.rol, 'medios')
-  const { data: pubs } = await sb.from('publicaciones').select('*').eq('hito_id', hito.id).order('fecha')
+  const escribe = puedeEscribir(u.rol, 'medios') && hito.estado === 'activo'
+  const [{ data: pubs }, { data: reqs }] = await Promise.all([
+    sb.from('publicaciones').select('*').eq('hito_id', hito.id).order('fecha'),
+    sb.from('requerimientos').select('*').eq('hito_id', hito.id).order('creado_en'),
+  ])
+  const escribeReq = puedeEscribir(u.rol, 'requerimientos') && hito.estado === 'activo'
   // La ventana empieza al terminar el día de fin (hora de Bogotá, UTC-5) y dura 48 h
   const finEvento = new Date(`${hito.fecha_fin}T00:00:00-05:00`)
   finEvento.setDate(finEvento.getDate() + 1)
@@ -22,9 +27,37 @@ export async function Medios({ hito, u, cat }: TabProps) {
   const ya = new Date() >= finEvento
 
   return (
+    <div className="space-y-6">
+    <section className="card">
+      <h2 className="mb-1 text-lg">Requerimientos a las áreas</h2>
+      <p className="mb-3 text-[13px] text-ink-muted">Al aprobar el evento le llega un requerimiento a Marketing. Debe estar entregado para cerrar la realización.</p>
+      <ul className="space-y-3">
+        {(reqs ?? []).map((r) => (
+          <li key={r.id} className="rounded-box border border-line p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div><p className="font-medium">{r.titulo}</p><p className="text-[12px] uppercase tracking-wider text-brand-light">{r.area}</p>{r.detalle && <p className="mt-1 text-[13px] text-ink-muted">{r.detalle}</p>}</div>
+              <fieldset disabled={!escribeReq}>
+                <ActionForm action={actualizarRequerimiento.bind(null, hito.id, r.id)} autosave delay={300}>
+                  <select name="estado" aria-label={`Estado de ${r.titulo}`} defaultValue={r.estado} className="field w-44"><option value="pendiente">Pendiente</option><option value="en_curso">En curso</option><option value="entregado">Entregado</option></select>
+                </ActionForm>
+              </fieldset>
+            </div>
+          </li>
+        ))}
+        {(reqs ?? []).length === 0 && <li className="text-[14px] text-ink-muted">Aún no hay requerimientos: se crean cuando el evento se aprueba.</li>}
+      </ul>
+      {escribeReq && (
+        <ActionForm action={agregarRequerimiento.bind(null, hito.id)} submit="Agregar requerimiento" outline reset className="mt-4">
+          <div className="grid gap-2 md:grid-cols-[150px_1fr]">
+            <select name="area" aria-label="Área" className="field"><option value="marketing">Marketing</option><option value="datos">Datos</option><option value="pr">PR</option><option value="eventos">Eventos</option><option value="financiero">Financiero</option></select>
+            <input name="titulo" required aria-label="Requerimiento" placeholder="Qué se necesita" className="field" />
+          </div>
+        </ActionForm>
+      )}
+    </section>
     <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
       <section className="card">
-        <h2 className="mb-4 text-lg">Publicaciones</h2>
+        <h2 className="mb-4 text-lg">Material audiovisual y publicaciones</h2>
         <ul className="divide-y divide-line">
           {(pubs ?? []).map((p) => (
             <li key={p.id} className="flex items-start justify-between gap-3 py-3">
@@ -55,12 +88,13 @@ export async function Medios({ hito, u, cat }: TabProps) {
       </section>
       <aside className="card h-fit">
         <p className="eyebrow">Ventana de 48 h</p>
-        <h2 className="mb-3 text-lg">Amplificación</h2>
+        <h2 className="mb-3 text-lg">Después del evento</h2>
         {ya ? <Countdown finISO={limite.toISOString()} publicada={aTiempo === true} />
           : <p className="text-[14px] text-ink-muted">La ventana empieza cuando termina el evento ({fechaCorta(hito.fecha_fin)}). Medios entra a la 4ª etapa: sin medios, el evento muere ese mismo día.</p>}
         {primera && aTiempo === false && <p className="mt-2 text-[13px] text-sem-amber">La primera publicación llegó fuera de las 48 h.</p>}
         <p className="mt-3 text-[12px] text-ink-faint">Si vence sin publicación, el hito pasa a ámbar y se avisa al transversal.</p>
       </aside>
+    </div>
     </div>
   )
 }

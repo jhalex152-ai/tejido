@@ -1,17 +1,20 @@
-import { requireStaff } from '@/lib/auth'
+import { redirect } from 'next/navigation'
+import { requireConAcceso } from '@/lib/auth'
 import { getCatalogos } from '@/lib/data'
 import { PageHeader } from '@/components/ui'
-import { redirect } from 'next/navigation'
+import { puedeCrearSolicitud } from '@/lib/permisos'
+import { fechaMinimaEvento, hoyBogota, proximaRevision } from '@/lib/flujo'
 import { NuevoHitoForm } from './form'
 
-export default async function NuevoHito() {
-  const u = await requireStaff()
-  if (!['admin', 'lider_eventos', 'marcom', 'lider_impacto'].includes(u.rol)) redirect('/hitos')
+export default async function NuevaSolicitud() {
+  const u = await requireConAcceso()
+  if (!puedeCrearSolicitud(u.rol)) redirect('/hitos')
   const cat = await getCatalogos()
   return (
     <>
-      <PageHeader eyebrow="Radar" title="Nuevo hito" />
-      <NuevoHitoForm ejes={cat.ejes} paises={cat.paises} monedas={cat.monedas.map((m) => m.codigo)} soloSocial={u.rol === 'lider_impacto'} />
+      <PageHeader eyebrow="Etapa 1 · Solicitud" title="Nueva solicitud de evento" />
+      <NuevoHitoForm ejes={cat.ejes} paises={cat.paises} monedas={cat.monedas.map((m) => ({ codigo: m.codigo }))} rol={u.rol}
+        hoy={hoyBogota()} minimo={fechaMinimaEvento()} revision={proximaRevision()} />
     </>
   )
 }

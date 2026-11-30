@@ -20,7 +20,7 @@ for (const w of [1024, 1280, 1365, 1440, 1920]) {
 }
 // El tablero debe desplazarse por dentro, sin mover la página
 await page.setViewportSize({ width: 1365, height: 700 }); await page.goto(BASE + '/hitos', { waitUntil: 'networkidle' })
-const antes = await page.evaluate(() => { const s = document.querySelector('section[aria-label="Radar"]').parentElement; s.scrollLeft = 900; return { interno: s.scrollLeft, pagina: window.scrollX, doc: document.documentElement.scrollWidth } })
+const antes = await page.evaluate(() => { const s = document.querySelector('section[aria-label="Solicitud"]').parentElement; s.scrollLeft = 900; return { interno: s.scrollLeft, pagina: window.scrollX, doc: document.documentElement.scrollWidth } })
 console.log(`  tablero: scroll interno ${antes.interno}px, scroll de la página ${antes.pagina}px, ancho del documento ${antes.doc}px`)
 if (antes.interno < 100 || antes.pagina !== 0) { mal++; console.log('  ✗ el tablero no se desplaza solo por dentro') }
 await page.screenshot({ path: `${OUT}/kanban_scroll_interno.png` })

@@ -8,7 +8,7 @@ const ctx = await browser.newContext({ viewport: { width: 1365, height: 640 }, l
 await page.goto(BASE + '/login'); await page.fill('#pw-email', process.env.EMAIL); await page.fill('#pw-pass', process.env.PASSWORD)
 await Promise.all([page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30000 }), page.click('button:has-text("Entrar")')])
 await page.goto(BASE + '/hitos', { waitUntil: 'networkidle' })
-const pos = () => page.evaluate(() => ({ x: document.querySelector('section[aria-label="Radar"]').parentElement.scrollLeft, y: window.scrollY, px: window.scrollX }))
+const pos = () => page.evaluate(() => ({ x: document.querySelector('section[aria-label="Solicitud"]').parentElement.scrollLeft, y: window.scrollY, px: window.scrollX }))
 
 console.log('── Flechas del teclado ──')
 let a = await pos()

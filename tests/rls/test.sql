@@ -1,300 +1,425 @@
--- Pruebas de RLS, compuertas y reglas del PRD. Cada DO es una transacción; falla si algo no se cumple.
+-- Pruebas del flujo de solicitud de eventos, permisos (RLS) y compuertas. Cada DO es una transacción; falla si algo no se cumple.
 
 create or replace function _as(e text) returns void language plpgsql as $$
 begin
   perform set_config('request.jwt.claim.sub', (select id::text from profiles where email = e), true);
   perform set_config('role', 'authenticated', true);
 end $$;
-
--- Ejecuta una sentencia y devuelve el mensaje de error (o null si no falló)
 create or replace function _falla(q text) returns text language plpgsql as $$
 begin execute q; return null; exception when others then return sqlerrm; end $$;
+create or replace function _faltantes(p uuid) returns text language sql as $$ select array_to_string(faltantes_compuerta(p), ' | ') $$;
+create or replace function _sol(p_nombre text, p_ini date, p_extra jsonb default '{}') returns jsonb language sql as $$
+  select jsonb_build_object('nombre', p_nombre, 'tipo', 'evento_externo', 'eje_id', 1, 'paises', jsonb_build_array('CO'),
+                            'fecha_inicio', p_ini, 'fecha_fin', p_ini + 1, 'ciudad', 'Bogotá') || p_extra $$;
+create table _ctx (k text primary key, v text);
+grant all on _ctx to public;
+grant execute on function _as(text), _falla(text), _faltantes(uuid), _sol(text, date, jsonb) to public;
 
-create or replace function _faltantes(p uuid) returns text language sql as $$
-  select array_to_string(faltantes_compuerta(p), ' | ')
-$$;
-
-grant execute on function _as(text), _falla(text), _faltantes(uuid) to public;
-
--- ───────── 0. Invitaciones y usuarios ─────────
+-- ───────── 0. Invitaciones, reglas puras de fechas ─────────
 do $$
 declare n int; ok boolean := false;
 begin
-  insert into invitaciones (email, rol, nombre) values
-    ('ceo@t.co','admin','CEO'), ('head@t.co','admin','Head'), ('jaqui@t.co','lider_eventos','Jaqui'),
-    ('adriana@t.co','doer_eventos','Adriana'), ('sandra@t.co','lider_impacto','Sandra'),
-    ('harold@t.co','marcom','Harold'), ('ricky@t.co','datos','Ricky'), ('vert@t.co','consulta','Líder de vertical');
+  insert into invitaciones (email, rol, nombre, ambito) values
+    ('ceo@t.co','admin','CEO',null), ('jaqui@t.co','lider_eventos','Jaqui',null), ('adriana@t.co','doer_eventos','Adriana',null),
+    ('sandra@t.co','lider_impacto','Sandra',null), ('harold@t.co','marcom','Harold',null), ('ricky@t.co','datos','Ricky',null),
+    ('fin@t.co','financiero','Financiero',null), ('com1@t.co','comercial','Comercial Colombia','Colombia'),
+    ('com2@t.co','comercial','Comercial Países','Otros países'), ('pos@t.co','posicionamiento','Posicionamiento',null),
+    ('vert@t.co','consulta','Líder de vertical',null);
   insert into auth.users (email) select email from invitaciones;
-  select count(*) into n from profiles;
-  assert n = 8, 'deben crearse 8 perfiles, hay ' || n;
-
-  begin
-    insert into auth.users (email) values ('intruso@x.co');
-  exception when sqlstate 'P0001' then ok := true; end;
+  select count(*) into n from profiles; assert n = 11, 'deben crearse 11 perfiles, hay ' || n;
+  assert (select ambito from profiles where email = 'com1@t.co') = 'Colombia', 'el ámbito del comercial pasa al perfil';
+  begin insert into auth.users (email) values ('intruso@x.co'); exception when sqlstate 'P0001' then ok := true; end;
   assert ok, 'un correo no invitado NO debe poder registrarse';
-  raise notice 'ok - acceso solo por invitación';
-
-  select count(*) into n from paises; assert n = 22, '22 países, hay ' || n;
-  select count(*) into n from hitos; assert n = 13, '13 hitos semilla, hay ' || n;
-  select count(*) into n from hito_etapas where estado = 'omitida'
-    and hito_id = (select id from hitos where slug = 'revista-semana-2026');
-  assert n = 2, 'Revista Semana salta Preparación y Ejecución';
-  select etapa_id into n from hitos where slug = 'despega-2026'; assert n = 6;
-  raise notice 'ok - semilla: 22 países, 13 hitos, etapas iniciales';
+  select count(*) into n from paises; assert n = 22;
+  select count(*) into n from hitos; assert n = 0, 'la base arranca sin hitos';
+  select count(*) into n from etapas; assert n = 8;
+  assert (select nombre from etapas where id = 1) = 'Revisión semanal';
+  raise notice 'ok - 11 usuarios (3 roles nuevos), acceso solo por invitación, 8 etapas nuevas';
 end $$;
 
--- ───────── 1. Consulta: solo calendario, sin costos, resultados ni notas ─────────
 do $$
-declare n int; cols text;
 begin
-  insert into costos_items (hito_id, concepto, valor) select id, 'Stand', 1000000 from hitos where slug = 'despega-2026';
-  update presupuestos set presupuesto_total = 5000000, costo_real = 4000000 where hito_id = (select id from hitos where slug = 'despega-2026');
-  perform _as('vert@t.co');
-  select count(*) into n from hitos; assert n = 0, 'Consulta no lee la tabla hitos';
-  select count(*) into n from v_calendario; assert n = 13, 'Consulta ve el calendario (13), ve ' || n;
-  select count(*) into n from presupuestos; assert n = 0, 'Consulta no ve presupuestos';
-  select count(*) into n from costos_items; assert n = 0, 'Consulta no ve costos';
-  select count(*) into n from resultados_leads; assert n = 0, 'Consulta no ve resultados';
-  select count(*) into n from actividad; assert n = 0, 'Consulta no ve auditoría';
-  select count(*) into n from narrativas; assert n = 0, 'Consulta no ve notas internas';
-  reset role;
-  select string_agg(column_name, ',') into cols from information_schema.columns where table_name = 'v_calendario';
-  assert cols !~* 'costo|presupuesto|resultado|nota|lead', 'la vista no expone costos: ' || cols;
-  raise notice 'ok - Consulta solo ve v_calendario (%)', cols;
+  -- Revisión de los miércoles (2026-11-30 es lunes)
+  assert proxima_revision(date '2026-11-30') = date '2026-12-02', 'lunes → miércoles de esa semana';
+  assert proxima_revision(date '2026-12-01') = date '2026-12-02', 'martes → miércoles de esa semana';
+  assert proxima_revision(date '2026-12-02') = date '2026-12-09', 'miércoles → miércoles siguiente';
+  assert proxima_revision(date '2026-12-03') = date '2026-12-09', 'jueves → miércoles siguiente';
+  assert proxima_revision(date '2026-12-05') = date '2026-12-09', 'sábado → miércoles siguiente';
+  assert proxima_revision(date '2026-12-06') = date '2026-12-09', 'domingo → miércoles siguiente';
+  assert extract(isodow from proxima_revision(date '2027-03-17')) = 3, 'siempre cae miércoles';
+  -- Días hábiles: la revisión del miércoles + 3 días hábiles = lunes
+  assert sumar_dias_habiles(date '2026-12-02', 3) = date '2026-12-07', 'miércoles + 3 hábiles = lunes';
+  assert sumar_dias_habiles(date '2026-12-04', 1) = date '2026-12-07', 'viernes + 1 hábil = lunes';
+  insert into festivos values (date '2026-12-07', 'Festivo de prueba');
+  assert sumar_dias_habiles(date '2026-12-04', 1) = date '2026-12-08', 'un festivo no cuenta como día hábil';
+  delete from festivos;
+  assert fecha_minima_evento(date '2026-12-15') = date '2027-01-15', 'mínimo = un mes después';
+  assert fecha_minima_evento(date '2026-01-31') = date '2026-02-28', 'fin de mes: 31 ene + 1 mes = 28 feb';
+  raise notice 'ok - miércoles, días hábiles, festivos y fecha mínima';
 end $$;
 
--- ───────── 2. Doer: costos de sus hitos, nunca el presupuesto ─────────
+-- ───────── 1. Regla de 1 mes ─────────
 do $$
-declare n int; d uuid; o uuid;
+declare min date := fecha_minima_evento(); id1 uuid; id2 uuid; e text;
 begin
-  select id into d from hitos where slug = 'despega-2026';
-  select id into o from hitos where slug = 'labs-summit-2026';
-  insert into costos_items (hito_id, concepto, valor) values (o, 'Montaje', 500);
-  insert into hito_asignaciones (hito_id, user_id) select d, id from profiles where email = 'adriana@t.co';
-  perform _as('adriana@t.co');
-  select count(*) into n from costos_items; assert n = 1, 'Adriana ve solo los costos de su hito, ve ' || n;
-  select count(*) into n from presupuestos; assert n = 0, 'Adriana no ve presupuesto total ni costo real';
-  select count(*) into n from hitos; assert n = 13, 'Adriana ve el calendario';
-  select count(*) into n from narrativas; assert n = 0;
-  select count(*) into n from cifras; assert n = 0;
-  assert _falla(format('insert into costos_items (hito_id, concepto) values (%L, %L)', o, 'x')) is not null,
-    'Adriana no puede escribir costos de un hito ajeno';
-  assert _falla(format('insert into costos_items (hito_id, concepto, valor) values (%L, %L, 1)', d, 'Flete')) is null,
-    'Adriana sí escribe costos en su hito';
-  reset role;
-  raise notice 'ok - doer: costos solo de sus hitos, sin presupuesto';
-end $$;
-
--- ───────── 3. Ciclo completo con compuertas ─────────
-do $$
-declare
-  h uuid; r jsonb; n int; roax int; plan uuid; f text;
-begin
-  perform _as('head@t.co');
-  h := crear_hito(jsonb_build_object(
-    'nombre','Expo Prueba','tipo','evento_externo','eje_id',1,'paises',jsonb_build_array('MX','CO'),
-    'fecha_inicio', current_date + 20, 'fecha_fin', current_date + 21, 'ciudad','CDMX','venue','Centro',
-    'organizador','Org','url','https://x.co','asistentes_estimados',100000,'costo_estimado',9000000));
-  select count(*) into n from hito_etapas where hito_id = h; assert n = 8;
-  select count(*) into n from hito_paises where hito_id = h and principal and pais_codigo = 'MX'; assert n = 1, 'primer país es el principal';
-  reset role;
-
-  -- Radar → Evaluación
-  perform _as('head@t.co');
-  r := avanzar_etapa(h); assert (r->>'ok')::boolean, 'Radar completo avanza: ' || r::text;
-
-  -- Evaluación: 6 criterios, ≥ 18, matriz de verticales con rol confirmado
-  r := avanzar_etapa(h); assert not (r->>'ok')::boolean;
-  assert r->>'faltantes' like '%6 criterios%', 'pide los 6 criterios';
-  update evaluaciones set audiencia = 3, mercado = 3, mensaje = 3, rol_posible = 3, costo_resultado = 3, competencia = 2 where hito_id = h;
-  r := avanzar_etapa(h);
-  assert r->>'faltantes' like '%mínimo es 18%', 'puntaje 17 no pasa: ' || r::text;
-  update evaluaciones set competencia = 3 where hito_id = h;
-  select id into roax from verticales where slug = 'roax';
-  insert into hito_verticales (hito_id, vertical_id, pertinencia, importancia, audiencia_objetivo, meta_leads)
-    values (h, roax, 5, 4, 2000, 150);
-  select rol::text into f from hito_verticales where hito_id = h and vertical_id = roax;
-  assert f = 'protagonista', 'pertinencia 5 + importancia 4 = 9 → protagonista, es ' || f;
-  r := avanzar_etapa(h);
-  assert r->>'faltantes' like '%debe confirmar el rol%', 'el líder confirma el rol: ' || r::text;
+  perform _as('com1@t.co');
+  e := _falla(format('select crear_hito(_sol(%L, %L))', 'Muy pronto', min - 1));
+  assert e like '%al menos un mes%' and e like '%' || to_char(min, 'DD/MM/YYYY') || '%', 'un día antes del mes se rechaza con la fecha mínima: ' || coalesce(e, 'NULL');
+  assert _falla(format('select crear_hito(_sol(%L, %L))', 'En una semana', current_date + 7)) like '%al menos un mes%', 'a una semana se rechaza';
+  id1 := crear_hito(_sol('Justo a tiempo', min)); assert id1 is not null, 'exactamente 1 mes sí se acepta';
   reset role;
   perform _as('jaqui@t.co');
-  update hito_verticales set rol_confirmado = true where hito_id = h and vertical_id = roax;
-  reset role;
-  perform _as('head@t.co');
-  r := avanzar_etapa(h); assert (r->>'ok')::boolean, 'Evaluación aprobada: ' || r::text;
-  select puntaje_evaluacion into n from hitos where id = h; assert n = 18;
-  reset role;
-
-  -- Datos: sin cifra validada no hay narrativa
-  perform _as('harold@t.co');
-  assert _falla(format('select avanzar_etapa(%L)', h)) like '%no aprueba%', 'Marketing no aprueba Datos';
-  reset role;
-  perform _as('ricky@t.co');
-  r := avanzar_etapa(h);
-  assert not (r->>'ok')::boolean and r->>'faltantes' like '%Falta 1 cifra validada para el eje E-commerce%',
-    'bloqueo de Narrativa sin dato: ' || r::text;
-  insert into cifras (eje_id, enunciado, valor, unidad, fuente, fecha_corte, vigente_hasta, estado)
-    values (1, '80% del e-commerce es contraentrega', 80, '%', 'Informe', current_date, current_date + 90, 'validada');
-  insert into hito_cifras select h, id from cifras;
-  update entregables set completo = true where hito_id = h;
-  r := avanzar_etapa(h); assert (r->>'ok')::boolean, 'Datos aprobado: ' || r::text;
-  reset role;
-
-  -- Narrativa: la aprueba el Head, Marketing no puede marcarla aprobada
-  perform _as('harold@t.co');
-  assert _falla(format('select avanzar_etapa(%L)', h)) like '%no aprueba%', 'Marketing no aprueba su propia narrativa';
-  update narrativas set mensaje_clave = 'Dropi es el dato', vocero_id = null, audiencia = 'Founders', momento = 'Charla', plan_medios = 'Prensa' where hito_id = h;
-  assert _falla(format('update narrativas set aprobada = true where hito_id = %L', h)) like '%Head%', 'no se auto-aprueba';
-  reset role;
-  insert into voceros (nombre, cargo) values ('Vocero Uno','CEO');
-  perform _as('head@t.co');
-  r := avanzar_etapa(h); assert not (r->>'ok')::boolean, 'falta vocero y piezas';
-  reset role;
-  perform _as('harold@t.co');
-  update narrativas set vocero_id = (select id from voceros limit 1) where hito_id = h;
-  insert into piezas (hito_id, tipo, titulo) values (h, 'one_pager', 'One-pager');
-  reset role;
-  perform _as('head@t.co');
-  r := avanzar_etapa(h); assert (r->>'ok')::boolean, 'Narrativa aprobada: ' || r::text;
-  select aprobada into strict f from narrativas where hito_id = h; assert f::boolean;
-  reset role;
-
-  -- Preparación: stand, checklist crítico, presupuesto y plan de captura aprobado por vertical
-  perform _as('jaqui@t.co');
-  f := _faltantes(h);
-  assert f like '%medidas del stand%' and f like '%plan de captura aprobado de ROAX%', 'Preparación pide: ' || f;
-  update stands set ancho_m = 6, fondo_m = 4, tipo = 'isla' where hito_id = h;
-  select m2::int into n from stands where hito_id = h; assert n = 24, 'm² = ancho × fondo';
-  update presupuestos set presupuesto_total = 9500000 where hito_id = h;
-  insert into checklist_items (hito_id, concepto, critico, completo) values (h, 'Montaje', true, false);
-  insert into planes_captura (hito_id, vertical_id, metodo, destino_crm, meta) values (h, roax, 'QR + tablet', 'Formulario Eventos ROAX', 150)
-    returning id into plan;
-  assert _falla(format('update planes_captura set aprobado = true where id = %L', plan)) like '%administrador%',
-    'el líder de eventos no aprueba el plan de captura';
-  reset role;
-  perform _as('head@t.co');
-  update planes_captura set aprobado = true where id = plan;
-  reset role;
-  perform _as('jaqui@t.co');
-  f := _faltantes(h);
-  assert f like '%Checklist crítico pendiente: Montaje%' and f not like '%plan de captura%', 'solo falta el checklist: ' || f;
-  update checklist_items set completo = true where hito_id = h;
-  r := avanzar_etapa(h); assert (r->>'ok')::boolean, 'Preparación aprobada: ' || r::text;
-  reset role;
-
-  -- Ejecución: el cliente no puede saltarse la compuerta
-  perform _as('jaqui@t.co');
-  assert _falla(format('update hitos set etapa_id = 7 where id = %L', h)) like '%avanzar_etapa%', 'no se puede mover la etapa desde el cliente';
-  assert _falla(format('select avanzar_etapa(%L, null, true, %L)', h, 'prisa')) like '%administrador%', 'solo Admin fuerza';
-  reset role;
-  perform _as('head@t.co');
-  assert _falla(format('select avanzar_etapa(%L, null, true, null)', h)) like '%motivo%', 'forzar exige motivo';
-  r := avanzar_etapa(h, null, true, 'El organizador cambió la fecha');
-  assert (r->>'ok')::boolean, 'forzar con motivo';
-  reset role;
-  select count(*) into n from actividad where hito_id = h and accion = 'etapa.forzada' and motivo = 'El organizador cambió la fecha';
-  assert n = 1, 'el forzado queda en el log con motivo';
-  select etapa_id into n from hitos where id = h; assert n = 6, 'después de Ejecución viene Amplificación, está en ' || n;
-  raise notice 'ok - ciclo: Radar → Evaluación → Datos → Narrativa → Preparación → Ejecución (forzada) → Amplificación';
-
-  -- Semáforo: compuerta vencida → ámbar; rojo si faltan < 7 días
-  perform refrescar_semaforos(null);
-  select semaforo::text into f from hitos where id = h;
-  raise notice 'semáforo del hito de prueba: %', f;
-end $$;
-
--- ───────── 4. Semáforo ámbar / rojo ─────────
-do $$
-declare a uuid; b uuid; s text;
-begin
-  perform _as('head@t.co');
-  a := crear_hito(jsonb_build_object('nombre','Cerca','tipo','medios','eje_id',1,'paises',jsonb_build_array('CO'),
-        'fecha_inicio', current_date + 3, 'fecha_fin', current_date + 3));
-  b := crear_hito(jsonb_build_object('nombre','Lejos','tipo','medios','eje_id',1,'paises',jsonb_build_array('CO'),
-        'fecha_inicio', current_date + 60, 'fecha_fin', current_date + 60));
-  reset role;
-  -- A: Radar abierto y sin plazo; la evaluación vence 30 días antes → forzar a Evaluación abierta vencida
-  perform set_config('tejido.interno','on',true);
-  update hito_etapas set estado = 'aprobada' where hito_id in (a, b) and etapa_id = 0;
-  update hito_etapas set estado = 'abierta' where hito_id in (a, b) and etapa_id = 1;
-  update hitos set etapa_id = 1 where id in (a, b);
-  perform set_config('tejido.interno','off',true);
-  perform refrescar_semaforos(null);
-  select semaforo::text into s from hitos where id = a; assert s = 'rojo', 'vencida y faltan < 7 días → rojo, es ' || s;
-  select semaforo::text into s from hitos where id = b; assert s = 'verde', 'a 60 días la evaluación aún no vence → verde, es ' || s;
-  update hito_etapas set vence_en = now() - interval '1 day' where hito_id = b and etapa_id = 1;
-  perform refrescar_semaforos(b);
-  select semaforo::text into s from hitos where id = b; assert s = 'ambar', 'vencida con tiempo → ámbar, es ' || s;
-  assert exists (select 1 from notificaciones where hito_id = b and tipo = 'compuerta_vencida'), 'notifica compuerta vencida';
-  raise notice 'ok - semáforo verde / ámbar / rojo y aviso de compuerta vencida';
-end $$;
-
--- ───────── 5. Amplificación y cierre del evento semilla ─────────
-do $$
-declare d uuid; r jsonb; f text;
-begin
-  select id into d from hitos where slug = 'despega-2026';
-  perform _as('harold@t.co');
-  r := avanzar_etapa(d);
-  assert not (r->>'ok')::boolean and r->>'faltantes' like '%publicación%', 'sin publicación no hay compuerta de Medios';
-  insert into publicaciones (hito_id, medio, tipo, url, fecha) values (d, 'LinkedIn', 'propio', 'https://l.co/x', now());
-  r := avanzar_etapa(d); assert (r->>'ok')::boolean, 'Amplificación aprobada: ' || r::text;
-  reset role;
-  perform _as('ricky@t.co');
-  f := _faltantes(d);
-  assert f like '%asistencia real%' and f like '%3 aprendizajes%', 'Cierre pide asistencia, costo y aprendizajes: ' || f;
-  reset role;
-  raise notice 'ok - Amplificación → Cierre';
-end $$;
-
--- ───────── 6. Auditoría inmutable y visibilidad ─────────
-do $$
-declare n int;
-begin
-  assert _falla('update actividad set accion = ''x''') like '%solo inserción%', 'el log no se edita';
-  assert _falla('delete from actividad') like '%solo inserción%', 'el log no se borra';
-  perform _as('harold@t.co'); select count(*) into n from actividad; reset role;
-  assert n = 0, 'Marketing no lee el log';
-  perform _as('ricky@t.co'); select count(*) into n from actividad; reset role;
-  assert n > 0, 'Datos lee el log';
-  perform _as('head@t.co');
-  assert _falla('select admin_actualizar_usuario((select id from profiles where email=''harold@t.co''), ''admin'', true, null)') like '%motivo%';
-  perform admin_actualizar_usuario((select id from profiles where email='harold@t.co'), 'marcom', false, 'Licencia');
-  reset role;
-  assert exists (select 1 from actividad where entidad = 'profiles' and motivo = 'Licencia'), 'cambio de usuario auditado';
-  perform _as('harold@t.co'); select count(*) into n from hitos; reset role;
-  assert n = 0, 'usuario inactivo pierde el acceso';
-  update profiles set activo = true where email = 'harold@t.co';
-  raise notice 'ok - auditoría inmutable, roles y desactivación';
-end $$;
-
--- ───────── 7. Alertas de país, duplicar, borrar ─────────
-do $$
-declare n int; d uuid;
-begin
-  assert alerta_paises(date '2026-10-01') = 0, 'a más de 30 días del cierre no alerta';
-  n := alerta_paises(date '2026-12-10');
-  assert n >= 8, 'a < 30 días alerta países alta/media sin hitos (hay ' || n || ')';
-  assert not exists (select 1 from notificaciones where tipo = 'pais_sin_presencia' and titulo like 'Colombia%'),
-    'Colombia tiene hitos: sin alerta';
-  assert not exists (select 1 from notificaciones where tipo = 'pais_sin_presencia' and titulo like 'Rumanía%'),
-    'Rumanía es prioridad baja: sin alerta';
-
-  perform _as('jaqui@t.co');
-  d := duplicar_hito((select id from hitos where slug = 'labs-summit-2026'), date '2027-10-28', date '2027-10-30');
-  reset role;
-  assert (select etapa_id from hitos where id = d) = 0, 'el duplicado arranca en Radar';
-  assert (select count(*) from hito_paises where hito_id = d) = 1;
-
-  perform _as('jaqui@t.co');
-  assert _falla(format('select eliminar_hito(%L, %L)', d, 'x')) like '%administrador%', 'solo Admin borra';
+  assert _falla(format('select crear_hito(_sol(%L, %L))', 'Eventos tampoco', min - 5)) like '%al menos un mes%', 'ni el área de Eventos se salta la regla';
+  assert _falla(format('select crear_hito(_sol(%L, %L, %L))', 'Con motivo', min - 5, '{"excepcion_motivo":"x"}'::jsonb)) like '%al menos un mes%', 'solo el administrador excepciona';
   reset role;
   perform _as('ceo@t.co');
-  perform eliminar_hito(d, 'Duplicado por error');
+  assert _falla(format('select crear_hito(_sol(%L, %L))', 'Admin sin motivo', min - 5)) like '%al menos un mes%', 'el admin necesita motivo';
+  id2 := crear_hito(_sol('Excepción urgente', min - 10, jsonb_build_object('excepcion_motivo', 'Invitación de última hora del CEO')));
   reset role;
-  assert exists (select 1 from actividad where accion = 'hitos.delete' and motivo = 'Duplicado por error'), 'borrado auditado con motivo';
-  raise notice 'ok - alertas de país, duplicar y borrar con motivo';
+  assert (select excepcion_plazo_motivo from hitos where id = id2) = 'Invitación de última hora del CEO', 'la excepción queda registrada';
+  -- Sin país o sin fecha tampoco
+  perform _as('com1@t.co');
+  assert _falla(format('select crear_hito(%L::jsonb)', '{"nombre":"x","tipo":"medios","eje_id":1,"paises":[],"fecha_inicio":"2027-12-01"}')) like '%país%';
+  -- Las fechas se pueden mover pero no por debajo del mes (antes de la revisión)
+  assert _falla(format('update hitos set fecha_inicio = %L where id = %L', current_date + 3, id1)) like '%al menos un mes%', 'editar la fecha también respeta la regla';
+  reset role;
+  insert into _ctx values ('pronto', id1::text), ('excepcion', id2::text);
+  raise notice 'ok - regla de 1 mes: bloquea a todos, excepción solo del admin con motivo';
+end $$;
+
+
+-- ───────── 2. Cada solicitante ve y toca solo lo suyo ─────────
+do $$
+declare a uuid; b uuid; c uuid; n int; min date := fecha_minima_evento() + 20;
+begin
+  perform _as('com1@t.co'); a := crear_hito(_sol('Expo Comercial Colombia', min)); reset role;
+  perform _as('com2@t.co'); b := crear_hito(_sol('Expo Comercial Países', min + 1)); reset role;
+  perform _as('pos@t.co');  c := crear_hito(_sol('Congreso Posicionamiento', min + 2)); reset role;
+  insert into _ctx values ('a', a::text), ('b', b::text), ('c', c::text);
+
+  perform _as('com1@t.co');
+  select count(*) into n from hitos; assert n = 2, 'com1 ve solo sus 2 solicitudes, ve ' || n;
+  select count(*) into n from hitos where id in (b, c); assert n = 0, 'com1 no ve las de otros';
+  select count(*) into n from presupuestos; assert n = 2, 'com1 ve el presupuesto de lo suyo (' || n || ')';
+  select count(*) into n from v_calendario; assert n = 2, 'su calendario solo trae lo suyo';
+  select count(*) into n from actividad; assert n = 0, 'no ve la auditoría';
+  select count(*) into n from profiles; assert n = 1, 'solo ve su propio perfil';
+  assert _falla(format('update hitos set etapa_id = 5 where id = %L', a)) like '%avanzar_etapa%', 'no puede mover su solicitud de etapa';
+  assert _falla(format('update hitos set solicitante_id = %L where id = %L', (select id from profiles where email = 'com2@t.co'), a)) like '%avanzar_etapa%', 'no puede cambiar el solicitante';
+  update hitos set descripcion = 'Descripción editada' where id = a; get diagnostics n = row_count; assert n = 1, 'edita lo suyo';
+  update hitos set descripcion = 'Hackeo' where id = b; get diagnostics n = row_count; assert n = 0, 'no edita lo ajeno';
+  reset role;
+
+  perform _as('com2@t.co');
+  select count(*) into n from hitos where id = a; assert n = 0, 'com2 no ve la solicitud de com1';
+  assert faltantes_compuerta(a) = '{}', 'faltantes_compuerta no filtra información ajena';
+  reset role;
+
+  perform _as('vert@t.co');
+  select count(*) into n from hitos; assert n = 0, 'Consulta no lee hitos';
+  select count(*) into n from v_calendario; assert n = 0, 'nada aprobado todavía: Consulta no ve solicitudes';
+  reset role;
+
+  perform _as('jaqui@t.co'); select count(*) into n from v_calendario; assert n = 5, 'Eventos ve todas las solicitudes, ve ' || n; reset role;
+  perform _as('fin@t.co'); select count(*) into n from hitos; assert n = 5, 'Financiero ve todas'; reset role;
+  raise notice 'ok - aislamiento: Comercial/Posicionamiento solo ven lo suyo; Consulta nada sin aprobar; el personal ve todo';
+end $$;
+
+-- ───────── 3. Enviar la solicitud: mínimos de información y revisión del miércoles ─────────
+do $$
+declare a uuid := (select v::uuid from _ctx where k = 'a'); r jsonb; n int; f text; rev date; venc timestamptz;
+begin
+  perform _as('com1@t.co');
+  r := avanzar_etapa(a);
+  assert not (r->>'ok')::boolean, 'una solicitud incompleta no se envía';
+  f := array_to_string(array(select jsonb_array_elements_text(r->'faltantes')), ' | ');
+  assert f like '%objetivo%' and f like '%tipo de participación%' and f like '%organizador%'
+     and f like '%contacto%' and f like '%capacidad%', 'pide los mínimos: ' || f;
+  update hitos set descripcion = 'Queremos presencia de marca y generar leads de proveedores', objetivo = 'Captar 150 leads calificados',
+    tipo_participacion = 'stand', organizador = 'Feria Org SAS', contacto_nombre = 'Marta Ríos', contacto_email = 'marta@feria.co',
+    capacidad = 12000, venue = 'Corferias' where id = a;
+  r := avanzar_etapa(a); assert (r->>'ok')::boolean, 'la solicitud completa se envía: ' || r::text;
+  reset role;
+
+  select revision_fecha, (select vence_en from hito_etapas where hito_id = a and etapa_id = 1) into rev, venc from hitos where id = a;
+  assert (select etapa_id from hitos where id = a) = 1, 'queda en Revisión semanal';
+  assert rev = proxima_revision(hoy_co()) and extract(isodow from rev) = 3, 'la revisión se agenda un miércoles: ' || rev;
+  assert venc = ((rev + 1)::timestamp at time zone 'America/Bogota'), 'el plazo de la etapa vence al terminar ese miércoles';
+  assert (select solicitado_en from hitos where id = a) is not null;
+  select count(*) into n from notificaciones n2 join profiles p on p.id = n2.user_id where p.email = 'jaqui@t.co' and n2.hito_id = a and n2.tipo = 'etapa_abierta';
+  assert n = 1, 'Eventos recibe el aviso de la nueva solicitud';
+  select count(*) into n from notificaciones n2 join profiles p on p.id = n2.user_id where p.email = 'com1@t.co' and n2.hito_id = a;
+  assert n >= 1, 'el solicitante recibe el aviso de que su solicitud avanzó';
+
+  perform _as('com1@t.co');
+  update hitos set descripcion = 'Cambio tardío' where id = a; get diagnostics n = row_count;
+  assert n = 0, 'enviada la solicitud, el solicitante ya no edita la ficha';
+  assert _falla(format('select avanzar_etapa(%L)', a)) like '%no aprueba%', 'el solicitante no aprueba la revisión';
+  reset role;
+  raise notice 'ok - mínimos de la solicitud, miércoles agendado (%), plazo y avisos', rev;
+end $$;
+
+-- ───────── 4. Revisión semanal: solo Eventos, solo el miércoles ─────────
+do $$
+declare a uuid := (select v::uuid from _ctx where k = 'a'); r jsonb; f text; e text;
+begin
+  foreach f in array array['harold@t.co','adriana@t.co','sandra@t.co','ricky@t.co','fin@t.co','com1@t.co','pos@t.co'] loop
+    perform _as(f);
+    e := _falla(format('select avanzar_etapa(%L)', a));
+    assert e is not null, f || ' no puede aprobar la revisión';
+    reset role;
+  end loop;
+
+  perform _as('jaqui@t.co');
+  f := _faltantes(a);
+  assert f like '%entendimiento%' and f like '%viabilidad%' and f like '%factibilidad%' and f like '%programada para el miércoles%',
+    'la revisión pide las 3 evaluaciones y respeta el miércoles: ' || f;
+  update revisiones set entendimiento_ok = true, entendimiento_nota = 'Clara', viabilidad_ok = true, viabilidad_nota = 'Cabe en el trimestre',
+    factibilidad_ok = true, factibilidad_nota = 'Hay equipo' where hito_id = a;
+  r := avanzar_etapa(a);
+  assert not (r->>'ok')::boolean and array_to_string(array(select jsonb_array_elements_text(r->'faltantes')), ' ') like '%miércoles%',
+    'antes del miércoles no se aprueba aunque todo esté evaluado';
+  reset role;
+
+  perform set_config('request.jwt.claim.sub', '', true);   -- como la base de datos, sin usuario
+  update hitos set revision_fecha = hoy_co() where id = a;   -- llegó el miércoles
+  perform _as('jaqui@t.co'); r := avanzar_etapa(a, 'Aprobada en la revisión'); assert (r->>'ok')::boolean, 'aprobada el miércoles: ' || r::text; reset role;
+  assert (select etapa_id from hitos where id = a) = 2;
+  assert (select (vence_en at time zone 'America/Bogota')::date from hito_etapas where hito_id = a and etapa_id = 2) = sumar_dias_habiles(hoy_co(), 3) + 1,
+    'co-creación vence a los 3 días hábiles';
+  assert (select revisado_por from revisiones where hito_id = a) = (select id from profiles where email = 'jaqui@t.co'), 'la revisión queda firmada';
+  raise notice 'ok - revisión: solo Eventos, solo desde el miércoles, plazo de 3 días hábiles para la co-creación';
+end $$;
+
+-- ───────── 4b. Devolver y rechazar ─────────
+do $$
+declare b uuid := (select v::uuid from _ctx where k = 'b'); c uuid := (select v::uuid from _ctx where k = 'c'); r jsonb; n int;
+begin
+  perform _as('com2@t.co');
+  update hitos set descripcion = 'Congreso regional', objetivo = 'Posicionar la marca', tipo_participacion = 'speaker', organizador = 'Org Brasil',
+    contacto_nombre = 'Joao', contacto_telefono = '+55 11 5555', capacidad = 800 where id = b;
+  r := avanzar_etapa(b); assert (r->>'ok')::boolean, 'segunda solicitud enviada: ' || r::text; reset role;
+
+  perform _as('jaqui@t.co');
+  assert _falla(format('select devolver_solicitud(%L, %L)', b, '')) like '%motivo%', 'devolver exige motivo';
+  perform devolver_solicitud(b, 'Falta aclarar quién habla y en qué panel');
+  reset role;
+  assert (select etapa_id from hitos where id = b) = 0 and (select devuelta_motivo from hitos where id = b) like 'Falta aclarar%', 'vuelve a Solicitud con el motivo';
+  select count(*) into n from notificaciones n2 join profiles p on p.id = n2.user_id where p.email = 'com2@t.co' and n2.tipo = 'solicitud_devuelta';
+  assert n = 1, 'el solicitante recibe la devolución';
+
+  perform _as('com2@t.co');
+  update hitos set descripcion = 'Congreso regional; hablaremos en el panel de e-commerce' where id = b; get diagnostics n = row_count; assert n = 1, 'devuelta: vuelve a poder editar';
+  r := avanzar_etapa(b); assert (r->>'ok')::boolean, 'reenvía'; reset role;
+  assert (select etapa_id from hitos where id = b) = 1 and (select devuelta_motivo from hitos where id = b) is null, 'reenviada limpia el motivo';
+
+  perform _as('pos@t.co'); update hitos set descripcion = 'Congreso', objetivo = 'Posicionar', tipo_participacion = 'asistente', organizador = 'Org',
+    contacto_nombre = 'X', contacto_email = 'x@y.co', capacidad = 100 where id = c; r := avanzar_etapa(c); assert (r->>'ok')::boolean; reset role;
+  perform _as('jaqui@t.co');
+  assert _falla(format('select cambiar_estado_hito(%L, %L, %L)', c, 'descartado', '')) like '%motivo%', 'rechazar exige motivo';
+  perform cambiar_estado_hito(c, 'descartado', 'No es prioridad este trimestre');
+  reset role;
+  assert (select estado from hitos where id = c) = 'descartado';
+  select count(*) into n from notificaciones n2 join profiles p on p.id = n2.user_id where p.email = 'pos@t.co' and n2.tipo = 'solicitud_estado'; assert n = 1, 'avisa el rechazo';
+  perform _as('pos@t.co'); select count(*) into n from v_calendario where id = c; assert n = 0, 'lo rechazado sale del calendario'; reset role;
+  raise notice 'ok - devolver (con motivo) y reenviar; rechazar con motivo y aviso';
+end $$;
+
+-- ───────── 5. Co-creación y ficha del evento ─────────
+do $$
+declare a uuid := (select v::uuid from _ctx where k = 'a'); r jsonb; f text; roax int := (select id from verticales where slug = 'roax'); n int;
+begin
+  perform _as('com1@t.co');
+  update fichas set concepto = 'x' where hito_id = a; get diagnostics n = row_count; assert n = 0, 'el solicitante no escribe la ficha del evento';
+  reset role;
+  perform _as('fin@t.co');
+  update fichas set concepto = 'x' where hito_id = a; get diagnostics n = row_count; assert n = 0, 'Financiero no escribe la ficha';
+  select count(*) into n from presupuestos where hito_id = a; assert n = 1, 'pero sí ve el presupuesto';
+  reset role;
+  perform _as('com2@t.co'); select count(*) into n from presupuestos; assert n = 1, 'com2 solo ve su presupuesto'; reset role;
+
+  perform _as('jaqui@t.co');
+  f := _faltantes(a);
+  assert f like '%concepto%' and f like '%presupuesto total%' and f like '%viáticos%' and f like '%vertical%', 'la ficha pide concepto, presupuesto, viáticos y verticales: ' || f;
+  update fichas set concepto = 'Stand de 6x4 con demo de ROAX', objetivo_participacion = '150 leads calificados de Proveedores', rol_dropi = 'Expositor' where hito_id = a;
+  update presupuestos set presupuesto_total = 18000000, viaticos = 4500000 where hito_id = a;
+  insert into hito_verticales (hito_id, vertical_id, pertinencia, importancia, audiencia_objetivo, meta_leads, rol_confirmado) values (a, roax, 5, 4, 2000, 150, true);
+  reset role;
+  perform _as('harold@t.co');
+  update fichas set aporte_marketing = 'Nota de prensa y 3 posts' where hito_id = a; get diagnostics n = row_count; assert n = 1, 'Marketing aporta a la ficha';
+  reset role;
+  perform _as('ricky@t.co');
+  update fichas set aporte_datos = 'Línea base de ferias anteriores' where hito_id = a; get diagnostics n = row_count; assert n = 1, 'Datos aporta a la ficha';
+  reset role;
+  perform _as('jaqui@t.co'); r := avanzar_etapa(a); assert (r->>'ok')::boolean, 'ficha completa: ' || r::text; reset role;
+  assert (select etapa_id from hitos where id = a) = 3;
+  assert (select (vence_en at time zone 'America/Bogota')::date from hito_etapas where hito_id = a and etapa_id = 3) = sumar_dias_habiles(hoy_co(), 1) + 1, 'socialización vence al día hábil siguiente';
+  assert exists (select 1 from notificaciones n2 join profiles p on p.id = n2.user_id where p.email = 'fin@t.co' and n2.tipo = 'socializacion'), 'Financiero recibe la convocatoria';
+  raise notice 'ok - ficha del evento con presupuesto y viáticos; plazo de 1 día hábil para socializar';
+end $$;
+
+-- ───────── 6. Socialización: personas, viáticos, cronograma y vistos buenos ─────────
+do $$
+declare a uuid := (select v::uuid from _ctx where k = 'a'); b uuid := (select v::uuid from _ctx where k = 'b'); r jsonb; f text;
+begin
+  perform _as('jaqui@t.co'); f := _faltantes(a);
+  assert f like '%reunión%' and f like '%personas que van%' and f like '%cronograma%' and f like '%Financiero%' and f like '%solicitante%' and f like '%PR%', 'pide todo: ' || f;
+  update socializaciones set fecha_reunion = hoy_co(), acta = 'Se revisó presupuesto y viáticos' where hito_id = a;
+  reset role;
+
+  perform _as('com1@t.co');
+  insert into asistentes_evento (hito_id, nombre, cargo, area, funcion, viaticos) values (a, 'Laura Gómez', 'Ejecutiva comercial', 'Comercial', 'Atención del stand', 1500000);
+  insert into asistentes_evento (hito_id, nombre, cargo, area, funcion, viaticos) values (a, 'Pedro Díaz', 'Líder PR', 'PR', 'Vocero', 1500000);
+  insert into cronograma_items (hito_id, actividad, fecha, responsable) values (a, 'Montaje del stand', (select fecha_inicio - 1 from hitos where id = a), 'Eventos');
+  insert into cronograma_items (hito_id, actividad, fecha, responsable) values (a, 'Envío de material gráfico', current_date + 2, 'Marketing');
+  assert _falla(format('insert into asistentes_evento (hito_id, nombre) values (%L, %L)', b, 'Intruso')) is not null, 'no puede cargar personas en la solicitud de otro';
+  assert _falla(format('select dar_visto_bueno(%L, %L)', a, 'financiero')) like '%Financiero%', 'no puede dar el visto bueno de Financiero';
+  perform dar_visto_bueno(a, 'solicitante');
+  reset role;
+  perform _as('com2@t.co'); assert _falla(format('select dar_visto_bueno(%L, %L)', a, 'solicitante')) is not null, 'otro solicitante no da el visto bueno'; reset role;
+  perform _as('adriana@t.co'); assert _falla(format('insert into asistentes_evento (hito_id, nombre) values (%L, %L)', a, 'Doer')) is not null, 'el doer no arma la ficha de personas'; reset role;
+
+  perform _as('fin@t.co');
+  assert _falla(format('select dar_visto_bueno(%L, %L)', a, 'solicitante')) like '%solicitante%', 'Financiero no da el visto bueno del solicitante';
+  perform dar_visto_bueno(a, 'financiero');
+  reset role;
+  perform _as('jaqui@t.co');
+  assert _falla(format('update socializaciones set ok_pr = true where hito_id = %L', a)) like '%dar_visto_bueno%', 'ni Eventos marca los vistos buenos a mano';
+  r := avanzar_etapa(a); assert not (r->>'ok')::boolean and array_to_string(array(select jsonb_array_elements_text(r->'faltantes')), ' ') like '%PR%', 'falta el visto bueno de PR';
+  perform dar_visto_bueno(a, 'pr');
+  r := avanzar_etapa(a); assert (r->>'ok')::boolean, 'con los 3 vistos buenos pasa a aprobación: ' || r::text;
+  reset role;
+  assert (select etapa_id from hitos where id = a) = 4;
+  assert (select count(*) from asistentes_evento where hito_id = a) = 2 and (select sum(viaticos) from asistentes_evento where hito_id = a) = 3000000;
+  raise notice 'ok - socialización: ficha de personas, cronograma y los 3 vistos buenos por su dueño';
+end $$;
+
+-- ───────── 7. Aprobación: entra al calendario y le llega el requerimiento a Marketing ─────────
+do $$
+declare a uuid := (select v::uuid from _ctx where k = 'a'); r jsonb; n int;
+begin
+  perform _as('vert@t.co'); select count(*) into n from v_calendario where id = a; assert n = 0, 'antes de aprobar no está en el calendario'; reset role;
+  perform _as('jaqui@t.co'); assert _falla(format('select avanzar_etapa(%L)', a)) like '%no aprueba%', 'la aprobación no la da el área de Eventos sola'; reset role;
+  perform _as('ceo@t.co'); r := avanzar_etapa(a, 'Aprobado'); assert (r->>'ok')::boolean, 'el administrador aprueba'; reset role;
+  assert (select aprobado_en from hitos where id = a) is not null and (select etapa_id from hitos where id = a) = 5;
+  perform _as('vert@t.co'); select count(*) into n from v_calendario where id = a; assert n = 1, 'aprobado: Consulta lo ve en el calendario';
+  select count(*) into n from presupuestos; assert n = 0, 'pero sin costos'; reset role;
+  assert (select count(*) from requerimientos where hito_id = a and area = 'marketing' and estado = 'pendiente') = 1, 'nace el requerimiento de Marketing';
+  assert exists (select 1 from notificaciones n2 join profiles p on p.id = n2.user_id where p.email = 'harold@t.co' and n2.tipo = 'requerimiento_marketing'), 'Marketing recibe el aviso';
+  perform _as('com2@t.co'); select count(*) into n from v_calendario where id = a; assert n = 0, 'otro solicitante no lo ve'; reset role;
+  raise notice 'ok - aprobación: calendario para Consulta y requerimiento a Marketing';
+end $$;
+
+-- ───────── 8. Operación y seguimiento ─────────
+do $$
+declare a uuid := (select v::uuid from _ctx where k = 'a'); r jsonb; f text; n int; roax int := (select id from verticales where slug = 'roax'); plan uuid;
+begin
+  perform _as('jaqui@t.co');
+  f := _faltantes(a);
+  assert f like '%medidas del stand%' and f like '%checklist%' and f like '%plan de captura aprobado de ROAX%' and f like '%aún no comienza%', 'operación pide: ' || f;
+  update stands set ancho_m = 6, fondo_m = 4.5, tipo = 'Isla' where hito_id = a;
+  assert (select m2 from stands where hito_id = a) = 27, 'm² = 6 × 4,5';
+  insert into checklist_items (hito_id, concepto, critico) values (a, 'Confirmar montaje', true);
+  insert into planes_captura (hito_id, vertical_id, metodo, destino_crm, meta) values (a, roax, 'QR + tablet', 'Formulario Eventos ROAX', 150) returning id into plan;
+  reset role;
+  perform _as('ceo@t.co'); update planes_captura set aprobado = true where id = plan; reset role;
+  perform _as('com1@t.co');
+  update cronograma_items set completo = true where hito_id = a and actividad = 'Montaje del stand'; get diagnostics n = row_count;
+  assert n = 1, 'el solicitante marca avances del cronograma en la operación';
+  reset role;
+  -- el evento ya empezó y terminó
+  update hitos set fecha_inicio = hoy_co() - 3, fecha_fin = hoy_co() - 2 where id = a;
+  update cronograma_items set fecha = hoy_co() - 1 where hito_id = a and actividad = 'Envío de material gráfico';
+  perform _as('jaqui@t.co');
+  f := _faltantes(a);
+  assert f like '%Checklist crítico pendiente: Confirmar montaje%' and f like '%Cronograma pendiente: Envío de material gráfico%', 'sigue bloqueado por el checklist y el cronograma vencido: ' || f;
+  update checklist_items set completo = true where hito_id = a; update cronograma_items set completo = true where hito_id = a;
+  r := avanzar_etapa(a); assert (r->>'ok')::boolean, 'operación completa: ' || r::text; reset role;
+  assert (select etapa_id from hitos where id = a) = 6;
+  perform _as('com1@t.co');
+  update cronograma_items set completo = false where hito_id = a; get diagnostics n = row_count; assert n = 0, 'en la realización el solicitante ya no edita el cronograma';
+  reset role;
+  raise notice 'ok - operación: stand, checklist crítico, plan de captura y cronograma con el solicitante';
+end $$;
+
+-- ───────── 9. Realización: datos, material audiovisual y requerimiento de Marketing ─────────
+do $$
+declare a uuid := (select v::uuid from _ctx where k = 'a'); r jsonb; f text; n int;
+begin
+  perform _as('harold@t.co');
+  f := _faltantes(a);
+  assert f like '%asistencia real%' and f like '%publicación%' and f like '%Requerimiento de Marketing pendiente%' and f like '%Vocería ejecutada%' and f like '%Fotos y video%', 'realización pide: ' || f;
+  insert into publicaciones (hito_id, medio, tipo, url, fecha) values (a, 'LinkedIn Dropi', 'propio', 'https://linkedin.com/x', now());
+  update requerimientos set estado = 'entregado' where hito_id = a and area = 'marketing'; get diagnostics n = row_count; assert n = 1, 'Marketing entrega su requerimiento';
+  update entregables set completo = true where hito_id = a; get diagnostics n = row_count; assert n >= 2, 'Marketing completa los entregables de la etapa (' || n || ')';
+  reset role;
+  perform _as('jaqui@t.co'); update hitos set asistentes_reales = 11000 where id = a; reset role;
+  perform _as('harold@t.co');
+  r := avanzar_etapa(a); assert (r->>'ok')::boolean, 'Marketing aprueba la realización: ' || r::text; reset role;
+  assert (select etapa_id from hitos where id = a) = 7;
+  raise notice 'ok - realización: publicación, requerimiento de Marketing entregado y asistencia real';
+end $$;
+
+-- ───────── 10. Informe y ROI ─────────
+do $$
+declare a uuid := (select v::uuid from _ctx where k = 'a'); r jsonb; f text; n int; roax int := (select id from verticales where slug = 'roax');
+begin
+  perform _as('ricky@t.co');
+  f := _faltantes(a);
+  assert f like '%costo real%' and f like '%retorno%' and f like '%resultados del CRM de ROAX%' and f like '%3 aprendizajes%', 'el informe pide: ' || f;
+  insert into resultados_leads (hito_id, vertical_id, capturados, calif_a, calif_b, calif_c, registros, activados_30d) values (a, roax, 400, 120, 60, 100, 90, 30);
+  update cierres set retorno_valor = 54000000, retorno_notas = 'Tres contratos de proveedores', aprendizajes = array['Llegar antes','Más material','Medir QR'] where hito_id = a;
+  reset role;
+  perform _as('fin@t.co'); perform registrar_costo_real(a, 17000000); reset role;
+  perform _as('com1@t.co'); assert _falla(format('select registrar_costo_real(%L, 1)', a)) like '%no registra%', 'el solicitante no registra el costo real'; reset role;
+  perform _as('harold@t.co'); assert _falla(format('select registrar_costo_real(%L, 1)', a)) like '%no registra%', 'Marketing tampoco'; reset role;
+  assert (select presupuesto_total from presupuestos where hito_id = a) = 18000000, 'el presupuesto no se toca';
+  perform _as('ceo@t.co'); r := avanzar_etapa(a); assert (r->>'ok')::boolean and (r->>'cerrado')::boolean, 'el administrador cierra el informe: ' || r::text; reset role;
+  assert (select estado from hitos where id = a) = 'cerrado';
+  assert round(((select retorno_valor from cierres where hito_id = a) - (select costo_real from presupuestos where hito_id = a)) / (select costo_real from presupuestos where hito_id = a) * 100) = 218, 'ROI = 218%';
+  assert exists (select 1 from notificaciones n2 join profiles p on p.id = n2.user_id where p.email = 'com1@t.co' and n2.tipo = 'informe_listo'), 'el solicitante recibe el informe';
+  perform _as('com1@t.co');
+  select count(*) into n from resultados_leads where hito_id = a; assert n = 1, 'el solicitante ve los resultados de su evento';
+  select count(*) into n from cierres where hito_id = a and retorno_valor is not null; assert n = 1, 'y su ROI';
+  update cierres set retorno_valor = 0 where hito_id = a; get diagnostics n = row_count; assert n = 0, 'pero no puede modificarlos';
+  reset role;
+  raise notice 'ok - informe y ROI (218%%) y cierre del evento';
+end $$;
+
+-- ───────── 11. Forzar, semáforo, duplicar y auditoría ─────────
+do $$
+declare b uuid := (select v::uuid from _ctx where k = 'b'); s text; n int; d uuid; r jsonb;
+begin
+  update hito_etapas set vence_en = now() - interval '1 day' where hito_id = b and etapa_id = 1;
+  perform refrescar_semaforos(b);
+  select semaforo::text into s from hitos where id = b; assert s = 'ambar', 'plazo vencido → ámbar, es ' || s;
+  perform set_config('request.jwt.claim.sub', '', true);
+  update hitos set fecha_inicio = hoy_co() + 3, fecha_fin = hoy_co() + 4 where id = b;
+  perform refrescar_semaforos(b);
+  select semaforo::text into s from hitos where id = b; assert s = 'rojo', 'vencido y evento en menos de 7 días → rojo, es ' || s;
+
+  perform _as('jaqui@t.co'); assert _falla(format('select avanzar_etapa(%L, null, true, %L)', b, 'prisa')) like '%administrador%', 'solo el admin fuerza'; reset role;
+  perform _as('ceo@t.co');
+  assert _falla(format('select avanzar_etapa(%L, null, true, null)', b)) like '%motivo%', 'forzar exige motivo';
+  r := avanzar_etapa(b, null, true, 'Evento prioritario pedido por el CEO'); assert (r->>'ok')::boolean; reset role;
+  assert (select count(*) from actividad where hito_id = b and accion = 'etapa.forzada' and motivo like 'Evento prioritario%') = 1, 'el forzado queda en el log';
+
+  perform _as('com1@t.co');
+  assert _falla(format('select duplicar_hito((select v::uuid from _ctx where k = %L), %L, %L)', 'a', current_date + 5, current_date + 6)) like '%al menos un mes%', 'duplicar respeta el mes';
+  d := duplicar_hito((select v::uuid from _ctx where k = 'a'), fecha_minima_evento() + 30, fecha_minima_evento() + 31);
+  select count(*) into n from hito_verticales where hito_id = d; assert n = 0, 'el solicitante no hereda la matriz interna de verticales';
+  reset role;
+  assert (select etapa_id from hitos where id = d) = 0 and (select solicitante_id from hitos where id = d) = (select id from profiles where email = 'com1@t.co');
+  perform _as('vert@t.co'); assert _falla(format('select duplicar_hito(%L, %L, %L)', d, current_date + 90, current_date + 91)) is not null, 'Consulta no duplica'; reset role;
+
+  assert _falla('update actividad set accion = ''x''') like '%solo inserción%', 'el log no se edita';
+  perform _as('ceo@t.co');
+  perform admin_actualizar_usuario((select id from profiles where email = 'com2@t.co'), 'comercial', true, 'Ahora cubre Colombia', 'Colombia');
+  perform admin_actualizar_usuario((select id from profiles where email = 'pos@t.co'), 'posicionamiento', true, 'Sin cambios', 'Colombia');
+  reset role;
+  assert (select ambito from profiles where email = 'com2@t.co') = 'Colombia' and (select ambito from profiles where email = 'pos@t.co') is null, 'el ámbito solo aplica al rol comercial';
+  perform _as('harold@t.co'); select count(*) into n from actividad; reset role; assert n = 0, 'Marketing no lee el log';
+  raise notice 'ok - semáforo ámbar/rojo, forzar con motivo, duplicar respetando la regla, auditoría y ámbito del comercial';
 end $$;
 
 select 'TODAS LAS PRUEBAS PASARON' as resultado;

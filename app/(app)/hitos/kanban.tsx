@@ -24,7 +24,7 @@ function Columna({ etapa, children, n, objetivo }: { etapa: Etapa; children: Rea
     <section ref={setNodeRef} aria-label={etapa.nombre}
       className={cn('w-72 shrink-0 rounded-box border bg-surface-raised p-3 transition',
         isOver && objetivo ? 'border-brand shadow-glow' : 'border-line', isOver && !objetivo && 'border-sem-red/60')}>
-      <h2 className="sr-only">{etapa.orden}. {etapa.nombre}: {n} hitos</h2>
+      <h2 className="sr-only">{etapa.orden}. {etapa.nombre}: {n} solicitudes</h2>
       <div className="space-y-3">{children}</div>
     </section>
   )
@@ -82,8 +82,8 @@ export function Kanban({ hitos, etapas, ejes, paises, puedeMover }: { hitos: Hit
     const h = hitos.find((x) => x.id === e.active.id)
     const destino = Number(e.over.id)
     if (!h || destino === h.etapa_id) return
-    if (h.estado !== 'activo') return setAviso({ ok: false, texto: `El hito está ${h.estado === 'en_pausa' ? 'en pausa' : h.estado}: reactívalo antes de avanzar.` })
-    if (destino !== siguiente(h)) return setAviso({ ok: false, texto: 'Las compuertas se aprueban en orden: solo puedes mover un hito a su siguiente etapa.' })
+    if (h.estado !== 'activo') return setAviso({ ok: false, texto: `La solicitud está ${h.estado === 'en_pausa' ? 'en pausa' : h.estado}: reactívala antes de avanzar.` })
+    if (destino !== siguiente(h)) return setAviso({ ok: false, texto: 'Las etapas se aprueban en orden: solo puedes mover una solicitud a su siguiente etapa.' })
     start(async () => {
       const r = await moverEtapa(h.id)
       setAviso(r.ok ? { ok: true, texto: `${h.nombre}: ${r.mensaje}` } : { ok: false, texto: `${h.nombre}: ${r.error}`, faltantes: r.faltantes })
@@ -134,7 +134,7 @@ export function Kanban({ hitos, etapas, ejes, paises, puedeMover }: { hitos: Hit
             const items = filtrados.filter((h) => h.etapa_id === et.id)
             return (
               <Columna key={et.id} etapa={et} n={items.length} objetivo>
-                {items.length === 0 && <p className="rounded-field border border-dashed border-line p-3 text-center text-[12px] text-ink-faint">Sin hitos</p>}
+                {items.length === 0 && <p className="rounded-field border border-dashed border-line p-3 text-center text-[12px] text-ink-faint">Sin solicitudes</p>}
                 {items.map((h) => <Tarjeta key={h.id} hito={h} ejes={ejes} movible={puedeMover} />)}
               </Columna>
             )
@@ -150,7 +150,7 @@ export function Kanban({ hitos, etapas, ejes, paises, puedeMover }: { hitos: Hit
         </select>
         <div className="space-y-3">
           {filtrados.filter((h) => h.etapa_id === etapaMovil).map((h) => <HitoCard key={h.id} hito={h} ejes={ejes} />)}
-          {filtrados.filter((h) => h.etapa_id === etapaMovil).length === 0 && <p className="rounded-box border border-dashed border-line-strong p-6 text-center text-ink-muted">No hay hitos en esta etapa.</p>}
+          {filtrados.filter((h) => h.etapa_id === etapaMovil).length === 0 && <p className="rounded-box border border-dashed border-line-strong p-6 text-center text-ink-muted">No hay solicitudes en esta etapa.</p>}
         </div>
       </div>
     </div>

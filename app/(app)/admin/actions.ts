@@ -8,7 +8,7 @@ import type { Resultado } from '@/lib/types'
 const A = ['/admin']
 const Invitar = z.object({
   email: z.string().email('Correo inválido').transform((s) => s.toLowerCase()),
-  rol: z.enum(['admin', 'lider_eventos', 'doer_eventos', 'lider_impacto', 'marcom', 'datos', 'consulta']),
+  rol: z.enum(['admin', 'lider_eventos', 'doer_eventos', 'lider_impacto', 'marcom', 'datos', 'consulta', 'comercial', 'posicionamiento', 'financiero']),
 })
 
 export async function invitar(fd: FormData): Promise<Resultado> {
@@ -17,11 +17,11 @@ export async function invitar(fd: FormData): Promise<Resultado> {
   const sb = await createClient()
   const { data: u } = await sb.auth.getUser()
   const r = await escribir((s) => s.from('invitaciones').upsert(
-    { email: p.data.email, rol: p.data.rol, nombre: str(fd, 'nombre'), invitado_por: u.user?.id }, { onConflict: 'email' }), A, 'Invitación creada')
+    { email: p.data.email, rol: p.data.rol, nombre: str(fd, 'nombre'), invitado_por: u.user?.id, ambito: p.data.rol === 'comercial' ? (str(fd, 'ambito') === 'Otros países' ? 'Otros países' : 'Colombia') : null }, { onConflict: 'email' }), A, 'Invitación creada')
   if (!r.ok) return r
   const url = process.env.NEXT_PUBLIC_APP_URL ?? ''
   const enviado = await enviarCorreo(p.data.email, 'Te invitaron a Tejido',
-    plantillaCorreo('Te invitaron a Tejido', 'Entra con este correo desde Google o con enlace mágico.', `${url}/login`))
+    plantillaCorreo('Te invitaron a Tejido', 'Ya puedes entrar con este correo. Si es tu primer ingreso, crea tu contraseña desde la pantalla de acceso.', `${url}/login`))
   return { ok: true, mensaje: enviado ? 'Invitación creada y correo enviado' : 'Invitación creada (sin correo: configura RESEND_API_KEY). Ya puede entrar con ese correo.' }
 }
 
@@ -33,6 +33,7 @@ export async function actualizarUsuario(user: string, fd: FormData): Promise<Res
   const sb = await createClient()
   const { error } = await sb.rpc('admin_actualizar_usuario', {
     p_user: user, p_rol: str(fd, 'rol'), p_activo: fd.get('activo') === 'on', p_motivo: str(fd, 'motivo'),
+    p_ambito: str(fd, 'rol') === 'comercial' ? (str(fd, 'ambito') === 'Otros países' ? 'Otros países' : 'Colombia') : null,
   })
   if (error) return { ok: false, error: traducir(error.message) }
   return { ok: true, mensaje: 'Usuario actualizado' }
@@ -97,4 +98,13 @@ export async function agregarPlantilla(fd: FormData): Promise<Resultado> {
 }
 export async function borrarPlantilla(id: number): Promise<Resultado> {
   return escribir((sb) => sb.from('plantillas_entregables').delete().eq('id', id), A, 'Entregable eliminado')
+}
+
+export async function agregarFestivo(fd: FormData): Promise<Resultado> {
+  const fecha = str(fd, 'fecha'), nombre = str(fd, 'nombre')
+  if (!fecha || !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !nombre) return { ok: false, error: 'Indica la fecha y el nombre del festivo' }
+  return escribir((sb) => sb.from('festivos').upsert({ fecha, nombre }, { onConflict: 'fecha' }), A, 'Festivo agregado')
+}
+export async function borrarFestivo(fecha: string): Promise<Resultado> {
+  return escribir((sb) => sb.from('festivos').delete().eq('fecha', fecha), A, 'Festivo eliminado')
 }

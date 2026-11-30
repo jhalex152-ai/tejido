@@ -9,7 +9,7 @@ await page.goto(BASE + '/login'); await page.fill('#pw-email', process.env.EMAIL
 await Promise.all([page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30000 }), page.click('button:has-text("Entrar")')])
 await page.goto(BASE + '/hitos', { waitUntil: 'networkidle' })
 const info = () => page.evaluate(() => {
-  const fila = document.querySelector('div.sticky.top-\\[61px\\]'), t = fila.querySelector('[aria-hidden]'), tab = document.querySelector('section[aria-label="Radar"]').parentElement
+  const fila = document.querySelector('div.sticky.top-\\[61px\\]'), t = fila.querySelector('[aria-hidden]'), tab = document.querySelector('section[aria-label="Solicitud"]').parentElement
   const r = fila.getBoundingClientRect()
   const visibles = [...t.children].filter((c) => { const b = c.getBoundingClientRect(); return b.left >= 250 && b.right <= window.innerWidth + 1 }).map((c) => c.textContent.replace(/\s+/g, ' ').trim())
   const centro = document.elementFromPoint(r.left + 600, r.top + r.height / 2)

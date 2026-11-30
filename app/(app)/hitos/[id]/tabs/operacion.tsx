@@ -4,11 +4,12 @@ import { ActionForm, ActionButton, CheckAuto } from '@/components/forms/action-f
 import { SubirArchivo } from '@/components/forms/subir-archivo'
 import { Field } from '@/components/ui'
 import { puedeEscribir, puedeLeer } from '@/lib/permisos'
+import { Cronograma } from './cronograma'
 import { fmtMoneda } from '@/lib/kpis'
 import { fechaCorta } from '@/lib/fechas'
 import {
   actualizarChecklist, actualizarCosto, agregarChecklist, agregarCosto, borrarChecklist, borrarCosto,
-  guardarPresupuesto, guardarStand, quitarRender, registrarArchivo,
+  guardarStand, quitarRender, registrarArchivo,
 } from '../../actions'
 import type { TabProps } from './tipos'
 
@@ -18,16 +19,14 @@ async function urlFirmada(sb: Awaited<ReturnType<typeof createClient>>, path: st
   return data?.signedUrl ?? null
 }
 
-export async function Evento({ hito, u, cat, tipo }: TabProps) {
+export async function Operacion({ hito, u, cat, tipo }: TabProps) {
   const sb = await createClient()
-  const escribe = puedeEscribir(u.rol, 'evento')
+  const escribe = puedeEscribir(u.rol, 'evento') && hito.estado === 'activo'
   const verCostos = puedeLeer(u.rol, 'costos_items')
-  const verPres = puedeLeer(u.rol, 'presupuesto')
-  const [{ data: st }, { data: lista }, { data: costos }, { data: pres }, personas] = await Promise.all([
+  const [{ data: st }, { data: lista }, { data: costos }, personas] = await Promise.all([
     tipo.es_evento ? sb.from('stands').select('*').eq('hito_id', hito.id).maybeSingle() : Promise.resolve({ data: null }),
     sb.from('checklist_items').select('*').eq('hito_id', hito.id).order('critico', { ascending: false }).order('creado_en'),
     verCostos ? sb.from('costos_items').select('*').eq('hito_id', hito.id).order('concepto') : Promise.resolve({ data: [] }),
-    verPres ? sb.from('presupuestos').select('*').eq('hito_id', hito.id).maybeSingle() : Promise.resolve({ data: null }),
     listarPersonas(),
   ])
   const plano = await urlFirmada(sb, st?.plano_path ?? null)
@@ -39,6 +38,7 @@ export async function Evento({ hito, u, cat, tipo }: TabProps) {
 
   return (
     <div className="space-y-6">
+      <Cronograma hito={hito} u={u} titulo="Cronograma de seguimiento" />
       {tipo.es_evento && (
         <section className="card">
           <h2 className="mb-4 text-lg">Stand</h2>
@@ -136,21 +136,6 @@ export async function Evento({ hito, u, cat, tipo }: TabProps) {
         )}
       </div>
 
-      {verPres && (
-        <section className="card">
-          <h2 className="mb-1 text-lg">Presupuesto del hito</h2>
-          <p className="mb-4 text-[13px] text-ink-muted">Solo lo ven administradores, líder de eventos, líder de impacto y Datos. Moneda del hito: {hito.moneda}.</p>
-          <fieldset disabled={!puedeEscribir(u.rol, 'presupuesto')}>
-            <ActionForm action={guardarPresupuesto.bind(null, hito.id)} autosave>
-              <div className="grid gap-4 md:grid-cols-3">
-                <Field label="Costo estimado (Radar)" htmlFor="pr-e"><input id="pr-e" inputMode="decimal" name="costo_estimado" defaultValue={pres?.costo_estimado ?? ''} className="field" /></Field>
-                <Field label="Presupuesto total" htmlFor="pr-t"><input id="pr-t" inputMode="decimal" name="presupuesto_total" defaultValue={pres?.presupuesto_total ?? ''} className="field" /></Field>
-                <Field label="Costo real (para el cierre)" htmlFor="pr-r"><input id="pr-r" inputMode="decimal" name="costo_real" defaultValue={pres?.costo_real ?? ''} className="field" /></Field>
-              </div>
-            </ActionForm>
-          </fieldset>
-        </section>
-      )}
     </div>
   )
 }

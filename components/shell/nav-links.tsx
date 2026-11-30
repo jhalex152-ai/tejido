@@ -1,11 +1,11 @@
 'use client'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Calendar, ChartColumn, Database, Globe, House, Kanban, Settings, type LucideIcon } from 'lucide-react'
+import { Calendar, ChartColumn, Database, Globe, House, Kanban, Plus, Settings, type LucideIcon } from 'lucide-react'
 import { cn } from '@/components/ui'
 
 const ICONOS: Record<string, LucideIcon> = {
-  home: House, calendar: Calendar, kanban: Kanban, globe: Globe, database: Database, chart: ChartColumn, settings: Settings,
+  home: House, calendar: Calendar, kanban: Kanban, globe: Globe, database: Database, chart: ChartColumn, settings: Settings, plus: Plus,
 }
 type Item = { href: string; label: string; icon: string }
 
