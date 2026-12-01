@@ -61,7 +61,7 @@ export default async function Inicio() {
         <section aria-labelledby="mias" className="mb-8">
           <div className="mb-3 flex items-center justify-between"><h2 id="mias" className="text-lg">Mis solicitudes</h2><Link href="/hitos" className="flex items-center gap-1 text-[13px] text-brand-light">Ver todas <ArrowRight size={14} /></Link></div>
           {hitos.length === 0 ? <Empty title="Todavía no has hecho solicitudes." action={<Link href="/hitos/nuevo" className="btn-primary">Crear la primera</Link>} />
-            : <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{hitos.slice(0, 9).map((h) => <li key={h.id}><HitoCard hito={h} ejes={cat.ejes} /></li>)}</ul>}
+            : <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{hitos.slice(0, 9).map((h) => <li key={h.id}><HitoCard hito={h} ejes={cat.ejes} ocultarEje /></li>)}</ul>}
           {borradores.length > 0 && <p className="mt-3 text-[13px] text-sem-amber">{borradores.length} en borrador: falta completarlas y enviarlas.</p>}
         </section>
 

@@ -29,7 +29,7 @@ export interface Hito {
   moneda: string; etapa_id: number; estado: EstadoHito; motivo_estado: string | null; semaforo: Semaforo
   responsable_id: string | null; puntaje_evaluacion: number | null; fecha_por_confirmar: boolean
   solicitante_id: string | null; descripcion: string | null; objetivo: string | null
-  tipo_participacion: 'asistente' | 'patrocinador' | 'speaker' | 'stand' | 'organizador' | 'otro' | null
+  tipo_participacion: ('asistente' | 'patrocinador' | 'speaker' | 'stand' | 'organizador' | 'otro')[] | null
   contacto_nombre: string | null; contacto_email: string | null; contacto_telefono: string | null; capacidad: number | null
   solicitado_en: string | null; revision_fecha: string | null; devuelta_motivo: string | null
   excepcion_plazo_motivo: string | null; aprobado_en: string | null

@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { ActionForm } from '@/components/forms/action-form'
 import { Field } from '@/components/ui'
+import { Descargar } from '@/components/hitos/descargar'
 import { puedeEscribir, puedeLeer } from '@/lib/permisos'
 import { guardarFichaEvento, guardarPresupuesto } from '../../actions'
 import { MatrizVerticales } from './matriz-verticales'
@@ -23,7 +24,10 @@ export async function Ficha(props: TabProps) {
   return (
     <div className="space-y-6">
       <section className="card">
-        <h2 className="mb-1 text-lg">Ficha del evento</h2>
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg">Ficha del evento</h2>
+          <div className="flex flex-wrap gap-2"><Descargar hito={hito} tipo="ficha" /><Descargar hito={hito} tipo="aprobacion" /></div>
+        </div>
         <p className="mb-4 max-w-3xl text-[13px] text-ink-muted">
           Resultado de la co-creación: se completa en máximo 3 días hábiles después de la revisión. Eventos define el concepto; PR, Marketing y Datos suman su parte.
         </p>

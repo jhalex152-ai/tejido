@@ -20,7 +20,7 @@ export function Progreso({ hito }: { hito: Pick<Hito, 'hito_etapas' | 'etapa_id'
   )
 }
 
-export function HitoCard({ hito, ejes, compacto = false }: { hito: Hito; ejes: Eje[]; compacto?: boolean }) {
+export function HitoCard({ hito, ejes, compacto = false, ocultarEje = false }: { hito: Hito; ejes: Eje[]; compacto?: boolean; ocultarEje?: boolean }) {
   const eje = ejes.find((e) => e.id === hito.eje_id)
   const paises = [...(hito.hito_paises ?? [])].sort((a, b) => Number(b.principal) - Number(a.principal))
   return (
@@ -38,7 +38,7 @@ export function HitoCard({ hito, ejes, compacto = false }: { hito: Hito; ejes: E
       )}
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         {paises.map((p) => <span key={p.pais_codigo} className={cn('chip', p.principal && 'border-brand/60 text-ink')}>{p.pais_codigo}</span>)}
-        {eje && <EjeChip nombre={eje.nombre} color={eje.color} />}
+        {eje && !ocultarEje && <EjeChip nombre={eje.nombre} color={eje.color} />}
         {hito.estado !== 'activo' && <span className="chip">{hito.estado === 'en_pausa' ? 'En pausa' : hito.estado === 'cerrado' ? 'Cerrado' : 'Descartado'}</span>}
       </div>
       <div className="mt-3 flex items-center justify-between">

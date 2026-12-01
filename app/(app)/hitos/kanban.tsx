@@ -7,13 +7,13 @@ import { cn } from '@/components/ui'
 import { moverEtapa } from './actions'
 import type { Eje, Etapa, Hito, Pais } from '@/lib/types'
 
-function Tarjeta({ hito, ejes, movible }: { hito: Hito; ejes: Eje[]; movible: boolean }) {
+function Tarjeta({ hito, ejes, movible, ocultarEje }: { hito: Hito; ejes: Eje[]; movible: boolean; ocultarEje: boolean }) {
   const { listeners, setNodeRef, transform, isDragging } = useDraggable({ id: hito.id, disabled: !movible })
   return (
     <div ref={setNodeRef} {...listeners}
       style={transform ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)`, zIndex: 50 } : undefined}
       className={cn('touch-pan-y', movible && '[&_a]:cursor-grab active:[&_a]:cursor-grabbing', isDragging && 'opacity-80 shadow-glow')}>
-      <HitoCard hito={hito} ejes={ejes} compacto />
+      <HitoCard hito={hito} ejes={ejes} compacto ocultarEje={ocultarEje} />
     </div>
   )
 }
@@ -30,7 +30,7 @@ function Columna({ etapa, children, n, objetivo }: { etapa: Etapa; children: Rea
   )
 }
 
-export function Kanban({ hitos, etapas, ejes, paises, puedeMover }: { hitos: Hito[]; etapas: Etapa[]; ejes: Eje[]; paises: Pais[]; puedeMover: boolean }) {
+export function Kanban({ hitos, etapas, ejes, paises, puedeMover, ocultarEje = false }: { hitos: Hito[]; etapas: Etapa[]; ejes: Eje[]; paises: Pais[]; puedeMover: boolean; ocultarEje?: boolean }) {
   const [pais, setPais] = useState('')
   const [eje, setEje] = useState('')
   const [verTodos, setVerTodos] = useState(false)
@@ -96,9 +96,9 @@ export function Kanban({ hitos, etapas, ejes, paises, puedeMover }: { hitos: Hit
         <div><label className="label" htmlFor="f-pais">País</label>
           <select id="f-pais" className="field w-44" value={pais} onChange={(e) => { setPais(e.target.value); e.currentTarget.blur() }}>
             <option value="">Todos</option>{paises.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></div>
-        <div><label className="label" htmlFor="f-eje">Eje</label>
+        {!ocultarEje && (<div><label className="label" htmlFor="f-eje">Eje</label>
           <select id="f-eje" className="field w-44" value={eje} onChange={(e) => { setEje(e.target.value); e.currentTarget.blur() }}>
-            <option value="">Todos</option>{ejes.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}</select></div>
+            <option value="">Todos</option>{ejes.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}</select></div>)}
         <label className="flex min-h-[44px] items-center gap-2 text-[14px] text-ink-soft">
           <input type="checkbox" className="h-5 w-5 accent-[#FF6F20]" checked={verTodos} onChange={(e) => setVerTodos(e.target.checked)} />
           Incluir pausados y cerrados
@@ -135,7 +135,7 @@ export function Kanban({ hitos, etapas, ejes, paises, puedeMover }: { hitos: Hit
             return (
               <Columna key={et.id} etapa={et} n={items.length} objetivo>
                 {items.length === 0 && <p className="rounded-field border border-dashed border-line p-3 text-center text-[12px] text-ink-faint">Sin solicitudes</p>}
-                {items.map((h) => <Tarjeta key={h.id} hito={h} ejes={ejes} movible={puedeMover} />)}
+                {items.map((h) => <Tarjeta key={h.id} hito={h} ejes={ejes} movible={puedeMover} ocultarEje={ocultarEje} />)}
               </Columna>
             )
           })}
@@ -149,7 +149,7 @@ export function Kanban({ hitos, etapas, ejes, paises, puedeMover }: { hitos: Hit
           {etapas.map((et) => <option key={et.id} value={et.id}>{et.orden}. {et.nombre} ({filtrados.filter((h) => h.etapa_id === et.id).length})</option>)}
         </select>
         <div className="space-y-3">
-          {filtrados.filter((h) => h.etapa_id === etapaMovil).map((h) => <HitoCard key={h.id} hito={h} ejes={ejes} />)}
+          {filtrados.filter((h) => h.etapa_id === etapaMovil).map((h) => <HitoCard key={h.id} hito={h} ejes={ejes} ocultarEje={ocultarEje} />)}
           {filtrados.filter((h) => h.etapa_id === etapaMovil).length === 0 && <p className="rounded-box border border-dashed border-line-strong p-6 text-center text-ink-muted">No hay solicitudes en esta etapa.</p>}
         </div>
       </div>

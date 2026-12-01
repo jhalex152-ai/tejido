@@ -7,6 +7,8 @@ import { HITO_SELECT, getCatalogos } from '@/lib/data'
 import { EjeChip, SemaforoDot, cn } from '@/components/ui'
 import { ETAPAS_FLUJO, NOMBRE_ETAPA, ROL_LABEL, TIPO_LABEL } from '@/lib/constants'
 import { fechaCorta, fechaPlazo, horaConZona, rangoFechas } from '@/lib/fechas'
+import { Descargar } from '@/components/hitos/descargar'
+import { disponible } from '@/lib/pdf/tipos'
 import { fechaLarga } from '@/lib/flujo'
 import { pasosFlujo } from '@/lib/progreso'
 import { esExterno, puedeEscribir, puedeLeer, verAuditoria, type Modulo } from '@/lib/permisos'
@@ -105,8 +107,8 @@ export default async function DetalleHito({ params, searchParams }: { params: Pr
           {hito.url && <a href={hito.url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 underline"><ExternalLink size={14} />Sitio del evento</a>}
         </div>
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {paises.map((p) => <span key={p.pais_codigo} className={cn('chip', p.principal && 'border-brand/60 text-ink')}>{cat.paises.find((c) => c.codigo === p.pais_codigo)?.nombre ?? p.pais_codigo}</span>)}
-          {eje && <EjeChip nombre={eje.nombre} color={eje.color} />}
+          {(externo ? paises.filter((p) => p.principal) : paises).map((p) => <span key={p.pais_codigo} className={cn('chip', p.principal && 'border-brand/60 text-ink')}>{cat.paises.find((c) => c.codigo === p.pais_codigo)?.nombre ?? p.pais_codigo}</span>)}
+          {eje && !externo && <EjeChip nombre={eje.nombre} color={eje.color} />}
           {hito.aprobado_en && <span className="chip-brand">Aprobado · en el calendario</span>}
         </div>
 
@@ -118,6 +120,13 @@ export default async function DetalleHito({ params, searchParams }: { params: Pr
             </li>
           ))}
         </ol>
+
+        {(['revision', 'ficha', 'aprobacion'] as const).some((t) => disponible(hito, t)) && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+            <span className="eyebrow mr-1">Documentos</span>
+            {(['revision', 'ficha', 'aprobacion'] as const).map((t) => <Descargar key={t} hito={hito} tipo={t} />)}
+          </div>
+        )}
       </header>
 
       {hito.estado === 'activo' && (

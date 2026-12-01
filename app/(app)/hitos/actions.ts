@@ -7,6 +7,13 @@ import { actualizar, escribir, flag, num, str, traducir } from '@/lib/acciones-u
 import { fechaMinimaEvento } from '@/lib/flujo'
 import type { Resultado } from '@/lib/types'
 
+const PARTICIPACION = ['asistente', 'patrocinador', 'speaker', 'stand', 'organizador', 'otro']
+/** Formas de participar marcadas en el formulario (varias); null si no marcó ninguna */
+const participacion = (fd: FormData) => {
+  const v = fd.getAll('tipo_participacion').map(String).filter((x) => PARTICIPACION.includes(x))
+  return v.length ? [...new Set(v)] : null
+}
+
 const P = (id: string) => [`/hitos/${id}`, '/hitos', '/inicio', '/calendario']
 
 // ───────── Crear / duplicar ─────────
@@ -30,10 +37,10 @@ export async function crearHito(_: unknown, fd: FormData): Promise<Resultado> {
   const excepcion = str(fd, 'excepcion_motivo')
   const sb = await createClient()
   const payload = {
-    ...parsed.data, fecha_fin: fin, paises, eje_id: num(fd, 'eje_id') ?? 1,
+    ...parsed.data, fecha_fin: fin, paises, eje_id: num(fd, 'eje_id') ?? 1, // el eje es una clasificación interna: el admin la ajusta en la revisión
     hora_inicio: str(fd, 'hora_inicio'), ciudad: str(fd, 'ciudad'), venue: str(fd, 'venue'), organizador: str(fd, 'organizador'),
     contacto_nombre: str(fd, 'contacto_nombre'), contacto_email: str(fd, 'contacto_email'), contacto_telefono: str(fd, 'contacto_telefono'),
-    capacidad: num(fd, 'capacidad'), descripcion: str(fd, 'descripcion'), objetivo: str(fd, 'objetivo'), tipo_participacion: str(fd, 'tipo_participacion'),
+    capacidad: num(fd, 'capacidad'), descripcion: str(fd, 'descripcion'), objetivo: str(fd, 'objetivo'), tipo_participacion: participacion(fd),
     url: str(fd, 'url'), costo_estimado: num(fd, 'costo_estimado'), moneda: str(fd, 'moneda') ?? 'COP',
     fecha_por_confirmar: flag(fd, 'fecha_por_confirmar'), excepcion_motivo: parsed.data.fecha_inicio < minimo ? excepcion : null,
   }
@@ -61,16 +68,24 @@ export async function guardarFicha(id: string, fd: FormData): Promise<Resultado>
   const ini = str(fd, 'fecha_inicio'); const fin = str(fd, 'fecha_fin') ?? ini
   if (!ini || !fin || fin < ini) return { ok: false, error: 'Revisa las fechas' }
   const r = await actualizar((sb) => sb.from('hitos').update({
-    nombre: str(fd, 'nombre'), tipo: str(fd, 'tipo'), eje_id: num(fd, 'eje_id'),
-    ejes_secundarios: fd.getAll('ejes_secundarios').map(Number).filter(Boolean),
+    nombre: str(fd, 'nombre'), tipo: str(fd, 'tipo'),
     fecha_inicio: ini, fecha_fin: fin, hora_inicio: str(fd, 'hora_inicio'), ciudad: str(fd, 'ciudad'), venue: str(fd, 'venue'),
     organizador: str(fd, 'organizador'), contacto_nombre: str(fd, 'contacto_nombre'), contacto_email: str(fd, 'contacto_email'),
     contacto_telefono: str(fd, 'contacto_telefono'), capacidad: num(fd, 'capacidad'), descripcion: str(fd, 'descripcion'),
-    objetivo: str(fd, 'objetivo'), tipo_participacion: str(fd, 'tipo_participacion'), url: str(fd, 'url'),
+    objetivo: str(fd, 'objetivo'), tipo_participacion: participacion(fd), url: str(fd, 'url'),
     asistentes_estimados: num(fd, 'asistentes_estimados'), asistentes_reales: fd.has('asistentes_reales') ? num(fd, 'asistentes_reales') : undefined,
     moneda: str(fd, 'moneda') ?? 'COP', fecha_por_confirmar: flag(fd, 'fecha_por_confirmar'),
   }).eq('id', id).select('id'), P(id))
   if (!r.ok) return r
+  const principal = str(fd, 'pais_principal')
+  if (principal) {
+    const sb = await createClient()
+    // Solo cambia cuál es el país principal; los demás países (clasificación interna) se conservan
+    const q = await sb.from('hito_paises').update({ principal: false }).eq('hito_id', id)
+    if (q.error) return { ok: false, error: traducir(q.error.message) }
+    const up = await sb.from('hito_paises').upsert({ hito_id: id, pais_codigo: principal, principal: true }, { onConflict: 'hito_id,pais_codigo' })
+    if (up.error) return { ok: false, error: traducir(up.error.message) }
+  }
   if (fd.has('costo_estimado')) {
     const sb = await createClient()
     await sb.from('presupuestos').update({ costo_estimado: num(fd, 'costo_estimado') }).eq('hito_id', id)
@@ -78,17 +93,28 @@ export async function guardarFicha(id: string, fd: FormData): Promise<Resultado>
   return r
 }
 
-export async function guardarPaises(id: string, fd: FormData): Promise<Resultado> {
-  const paises = fd.getAll('paises').map(String).filter(Boolean)
-  const principal = str(fd, 'principal') ?? paises[0]
-  if (paises.length === 0) return { ok: false, error: 'Elige al menos un país' }
+/** Clasificación interna de la solicitud (eje, ejes secundarios y otros países): solo el administrador, durante la revisión */
+export async function guardarClasificacion(id: string, fd: FormData): Promise<Resultado> {
   const sb = await createClient()
-  const del = await sb.from('hito_paises').delete().eq('hito_id', id)
-  if (del.error) return { ok: false, error: traducir(del.error.message) }
-  const { error } = await sb.from('hito_paises').insert(paises.map((p) => ({ hito_id: id, pais_codigo: p, principal: p === principal })))
-  if (error) return { ok: false, error: traducir(error.message) }
+  const { data: u } = await sb.auth.getUser()
+  const { data: perfil } = u.user ? await sb.from('profiles').select('rol').eq('id', u.user.id).maybeSingle() : { data: null }
+  if (perfil?.rol !== 'admin') return { ok: false, error: 'La clasificación interna solo la hace un administrador' }
+  const eje = num(fd, 'eje_id')
+  if (!eje) return { ok: false, error: 'Elige el eje principal' }
+  const secundarios = fd.getAll('ejes_secundarios').map(Number).filter((e) => e && e !== eje)
+  const up = await sb.from('hitos').update({ eje_id: eje, ejes_secundarios: secundarios }).eq('id', id)
+  if (up.error) return { ok: false, error: traducir(up.error.message) }
+  const { data: actual } = await sb.from('hito_paises').select('pais_codigo,principal').eq('hito_id', id)
+  const principal = (actual ?? []).find((p) => p.principal)?.pais_codigo
+  const otros = [...new Set(fd.getAll('paises').map(String).filter((p) => p && p !== principal))]
+  const borrar = await sb.from('hito_paises').delete().eq('hito_id', id).eq('principal', false)
+  if (borrar.error) return { ok: false, error: traducir(borrar.error.message) }
+  if (otros.length) {
+    const ins = await sb.from('hito_paises').insert(otros.map((p) => ({ hito_id: id, pais_codigo: p, principal: false })))
+    if (ins.error) return { ok: false, error: traducir(ins.error.message) }
+  }
   P(id).forEach((p) => revalidatePath(p))
-  return { ok: true, mensaje: 'Países guardados' }
+  return { ok: true, mensaje: 'Clasificación guardada' }
 }
 
 export async function asignar(id: string, fd: FormData): Promise<Resultado> {

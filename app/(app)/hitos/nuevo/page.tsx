@@ -13,7 +13,7 @@ export default async function NuevaSolicitud() {
   return (
     <>
       <PageHeader eyebrow="Etapa 1 · Solicitud" title="Nueva solicitud de evento" />
-      <NuevoHitoForm ejes={cat.ejes} paises={cat.paises} monedas={cat.monedas.map((m) => ({ codigo: m.codigo }))} rol={u.rol}
+      <NuevoHitoForm paises={cat.paises} monedas={cat.monedas.map((m) => ({ codigo: m.codigo }))} rol={u.rol}
         hoy={hoyBogota()} minimo={fechaMinimaEvento()} revision={proximaRevision()} />
     </>
   )

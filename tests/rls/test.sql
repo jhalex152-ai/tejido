@@ -136,7 +136,7 @@ begin
   assert f like '%objetivo%' and f like '%tipo de participación%' and f like '%organizador%'
      and f like '%contacto%' and f like '%capacidad%', 'pide los mínimos: ' || f;
   update hitos set descripcion = 'Queremos presencia de marca y generar leads de proveedores', objetivo = 'Captar 150 leads calificados',
-    tipo_participacion = 'stand', organizador = 'Feria Org SAS', contacto_nombre = 'Marta Ríos', contacto_email = 'marta@feria.co',
+    tipo_participacion = array['stand'], organizador = 'Feria Org SAS', contacto_nombre = 'Marta Ríos', contacto_email = 'marta@feria.co',
     capacidad = 12000, venue = 'Corferias' where id = a;
   r := avanzar_etapa(a); assert (r->>'ok')::boolean, 'la solicitud completa se envía: ' || r::text;
   reset role;
@@ -196,7 +196,7 @@ do $$
 declare b uuid := (select v::uuid from _ctx where k = 'b'); c uuid := (select v::uuid from _ctx where k = 'c'); r jsonb; n int;
 begin
   perform _as('com2@t.co');
-  update hitos set descripcion = 'Congreso regional', objetivo = 'Posicionar la marca', tipo_participacion = 'speaker', organizador = 'Org Brasil',
+  update hitos set descripcion = 'Congreso regional', objetivo = 'Posicionar la marca', tipo_participacion = array['speaker'], organizador = 'Org Brasil',
     contacto_nombre = 'Joao', contacto_telefono = '+55 11 5555', capacidad = 800 where id = b;
   r := avanzar_etapa(b); assert (r->>'ok')::boolean, 'segunda solicitud enviada: ' || r::text; reset role;
 
@@ -213,7 +213,7 @@ begin
   r := avanzar_etapa(b); assert (r->>'ok')::boolean, 'reenvía'; reset role;
   assert (select etapa_id from hitos where id = b) = 1 and (select devuelta_motivo from hitos where id = b) is null, 'reenviada limpia el motivo';
 
-  perform _as('pos@t.co'); update hitos set descripcion = 'Congreso', objetivo = 'Posicionar', tipo_participacion = 'asistente', organizador = 'Org',
+  perform _as('pos@t.co'); update hitos set descripcion = 'Congreso', objetivo = 'Posicionar', tipo_participacion = array['asistente'], organizador = 'Org',
     contacto_nombre = 'X', contacto_email = 'x@y.co', capacidad = 100 where id = c; r := avanzar_etapa(c); assert (r->>'ok')::boolean; reset role;
   perform _as('jaqui@t.co');
   assert _falla(format('select cambiar_estado_hito(%L, %L, %L)', c, 'descartado', '')) like '%motivo%', 'rechazar exige motivo';
@@ -420,6 +420,31 @@ begin
   assert (select ambito from profiles where email = 'com2@t.co') = 'Colombia' and (select ambito from profiles where email = 'pos@t.co') is null, 'el ámbito solo aplica al rol comercial';
   perform _as('harold@t.co'); select count(*) into n from actividad; reset role; assert n = 0, 'Marketing no lee el log';
   raise notice 'ok - semáforo ámbar/rojo, forzar con motivo, duplicar respetando la regla, auditoría y ámbito del comercial';
+end $$;
+
+-- ───────── 12. Tipo de participación múltiple y clasificación interna ─────────
+do $$
+declare d uuid; a uuid := (select v::uuid from _ctx where k = 'a'); r text;
+begin
+  perform _as('com1@t.co');
+  d := crear_hito(_sol('Evento multi', fecha_minima_evento() + 40, '{"tipo_participacion":["stand","speaker","patrocinador"]}'));
+  reset role;
+  assert (select tipo_participacion from hitos where id = d) = array['stand','speaker','patrocinador'], 'guarda varias formas de participar';
+  assert (select tipo_participacion from hitos where id = (select v::uuid from _ctx where k = 'a')) is not null, 'los eventos anteriores conservan su participación';
+  assert _falla(format('update hitos set tipo_participacion = array[''inventada''] where id = %L', d)) like '%hitos_tipo_participacion_check%', 'solo valores válidos';
+  assert _falla(format('update hitos set tipo_participacion = ''{}'' where id = %L', d)) like '%hitos_tipo_participacion_check%', 'un arreglo vacío no se admite (va null)';
+  perform _as('com1@t.co');
+  assert _falla(format('update hitos set eje_id = 2 where id = %L', d)) like '%administrador%', 'el solicitante no clasifica el eje';
+  assert _falla(format('update hitos set ejes_secundarios = ''{2}'' where id = %L', d)) like '%administrador%', 'ni los ejes secundarios';
+  reset role;
+  perform _as('jaqui@t.co');
+  assert _falla(format('update hitos set eje_id = 2 where id = %L', d)) like '%administrador%', 'Eventos tampoco: solo el admin';
+  reset role;
+  perform _as('ceo@t.co');
+  update hitos set eje_id = 2, ejes_secundarios = '{1,3}' where id = d; reset role;
+  assert (select eje_id from hitos where id = d) = 2 and (select ejes_secundarios from hitos where id = d) = '{1,3}', 'el admin clasifica';
+  d := (select v::uuid from _ctx where k = 'a');
+  raise notice 'ok - participación múltiple (con validación) y clasificación interna solo del administrador';
 end $$;
 
 select 'TODAS LAS PRUEBAS PASARON' as resultado;

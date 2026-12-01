@@ -32,7 +32,7 @@ async function llenarSolicitud(p, o) {
   await p.fill('#contacto_nombre', 'Ana Organizadora'); await p.fill('#contacto_email', 'ana@expo.example.com'); await p.fill('#contacto_telefono', '+52 55 1234 5678')
   await p.fill('#descripcion', 'Feria de comercio electrónico con 100 mil asistentes.')
   await p.fill('#objetivo', 'Captar proveedores y dropshippers.')
-  await p.selectOption('#tipo_participacion', 'stand')
+  for (const v of ['stand', 'speaker', 'patrocinador']) await p.locator(`input[name="tipo_participacion"][value="${v}"]`).check()
   await p.fill('#costo_estimado', '9.000.000')
 }
 
@@ -41,6 +41,10 @@ for (const r of ['admin', 'eventos', 'comercial', 'comercial2', 'posicion', 'fin
 const A = S.admin.page, E = S.eventos.page, C = S.comercial.page, C2 = S.comercial2.page
 let id = process.env.ID ?? ''
 const REUSE = !!process.env.ID
+const pdf = async (rol, tipo) => {
+  const r = await S[rol].ctx.request.get(`${BASE}/api/documentos/${id}?tipo=${tipo}`)
+  return { status: r.status(), tipo: r.headers()['content-type'], cuerpo: await r.body() }
+}
 
 console.log('\n── 1. Solicitud (comercial) ──')
 await paso('la regla de 1 mes avisa en vivo y bloquea al solicitante', async () => {
@@ -84,9 +88,44 @@ console.log('\n── 2. Revisión (solo Eventos, desde el miércoles) ──')
 await paso('el solicitante no puede aprobar la revisión', async () => {
   await ir(C, `/hitos/${id}?tab=revision`); await noHay(C, 'Aprobar la revisión')
 })
-await paso('Eventos abre la pestaña de revisión', async () => {
+await paso('Eventos abre la pestaña de revisión y ve las tres formas de participar', async () => {
   await ir(E, `/hitos/${id}?tab=revision`); await verTexto(E, /viabilidad/i)
+  await verTexto(E, /Patrocinar/); await verTexto(E, /Speaker/); await verTexto(E, /Stand propio/)
   await E.screenshot({ path: `${OUT}/revision.png`, fullPage: true })
+})
+
+console.log('\n── 2b. Clasificación interna (solo admin) y documento de revisión ──')
+await paso('el solicitante no elige eje ni otros países, y tampoco los ve', async () => {
+  await ir(C, '/hitos/nuevo'); await noHay(C, /Más países o ejes/); await noHay(C, /Eje principal/)
+  await ir(C, `/hitos/${id}`); await noHay(C, /Eje principal/); await noHay(C, /E-commerce/)
+  await ir(C, `/hitos/${id}?tab=revision`); await noHay(C, /Clasificación interna/)
+})
+await paso('Eventos ve la clasificación pero no puede cambiarla', async () => {
+  await ir(E, `/hitos/${id}?tab=revision`); await verTexto(E, /Clasificación interna/)
+  if (await E.getByRole('button', { name: 'Guardar clasificación' }).count()) throw new Error('Eventos no debería poder guardar la clasificación')
+  if (!(await E.locator('#cl-eje').isDisabled())) throw new Error('el eje debería estar deshabilitado para Eventos')
+})
+await paso('el administrador clasifica: eje Tecnología, secundario Social y otro país', async () => {
+  await ir(A, `/hitos/${id}?tab=revision`)
+  await A.selectOption('#cl-eje', { label: 'Tecnología' })
+  await A.getByLabel('Social', { exact: true }).check().catch(() => A.locator('input[name="ejes_secundarios"]').last().check())
+  await A.locator('input[name="paises"][value="CO"]').check()
+  await enviar(A, 'Guardar clasificación')
+  await A.reload({ waitUntil: 'networkidle' })
+  if ((await A.locator('#cl-eje option:checked').innerText()) !== 'Tecnología') throw new Error('no guardó el eje')
+  if (!(await A.locator('input[name="paises"][value="CO"]').isChecked())) throw new Error('no guardó el país adicional')
+})
+await paso('descargar el documento de revisión (PDF): solicitante, Eventos y admin sí; Consulta y otro comercial no', async () => {
+  for (const r of ['comercial', 'eventos', 'admin']) { const x = await pdf(r, 'revision'); if (x.status !== 200 || !/pdf/.test(x.tipo) || !x.cuerpo.subarray(0, 4).toString().startsWith('%PDF')) throw new Error(`${r}: ${x.status} ${x.tipo}`) }
+  const c = await pdf('consulta', 'revision'); if (c.status !== 403) throw new Error('Consulta debería recibir 403, recibió ' + c.status)
+  const o = await pdf('comercial2', 'revision'); if (o.status !== 404) throw new Error('otro comercial debería recibir 404, recibió ' + o.status)
+  const f = await pdf('admin', 'ficha'); if (f.status !== 409) throw new Error('la ficha aún no está disponible (409), recibió ' + f.status)
+  const a = await pdf('admin', 'aprobacion'); if (a.status !== 409) throw new Error('la ficha aprobada aún no está disponible (409), recibió ' + a.status)
+})
+await paso('el botón de descarga aparece en la pestaña Revisión y en el encabezado', async () => {
+  await ir(E, `/hitos/${id}?tab=revision`); await verTexto(E, /Descargar documento de revisión/i)
+  const href = await E.getByRole('link', { name: /Descargar documento de revisión/i }).first().getAttribute('href')
+  if (!href?.includes('/api/documentos/')) throw new Error('enlace inesperado ' + href)
 })
 
 const guardado = (p) => p.waitForTimeout(2800)
@@ -151,6 +190,11 @@ await paso('Eventos marca la vertical Proveedores como protagonista', async () =
   await f.getByRole('button', { name: 'Incluir en la matriz' }).click(); await E.waitForTimeout(2000)
   await E.reload({ waitUntil: 'networkidle' }); await verTexto(E, /Protagonista · confirmado/)
 })
+await paso('la ficha del evento se descarga en PDF con su botón en la pestaña Ficha', async () => {
+  await ir(E, `/hitos/${id}?tab=ficha`); await verTexto(E, /Descargar ficha del evento/i)
+  const x = await pdf('eventos', 'ficha'); if (x.status !== 200 || !x.cuerpo.subarray(0, 4).toString().startsWith('%PDF')) throw new Error('ficha: ' + x.status)
+  fs.writeFileSync(`${OUT}/ficha.pdf`, x.cuerpo)
+})
 await paso('Eventos aprueba la ficha → Socialización', async () => {
   await ir(E, `/hitos/${id}`)
   const t = await compuerta(E); if (/Falta/.test(t)) throw new Error('aún falta: ' + t.slice(0, 300))
@@ -205,6 +249,11 @@ await paso('el evento aparece en el calendario de Consulta y de Eventos', async 
     await ir(p, ruta); await p.waitForTimeout(800); await p.getByRole('tab', { name: /lista/i }).click(); await p.waitForTimeout(400)
     await verTexto(p, NOMBRE)
   }
+})
+await paso('la ficha aprobada se descarga (solicitante, Eventos, Marketing y admin) con el botón en la ficha', async () => {
+  await ir(C, `/hitos/${id}?tab=ficha`); await verTexto(C, /Descargar ficha aprobada/i)
+  for (const r of ['comercial', 'eventos', 'marcom', 'admin']) { const x = await pdf(r, 'aprobacion'); if (x.status !== 200 || !x.cuerpo.subarray(0, 4).toString().startsWith('%PDF')) throw new Error(`${r}: ${x.status}`) }
+  fs.writeFileSync(`${OUT}/ficha-aprobada.pdf`, (await pdf('admin', 'aprobacion')).cuerpo)
 })
 await paso('Marketing recibe el requerimiento (aviso y requerimiento en Realización)', async () => {
   await ir(S.marcom.page, '/notificaciones'); await verTexto(S.marcom.page, new RegExp(NOMBRE.slice(0, 12)))

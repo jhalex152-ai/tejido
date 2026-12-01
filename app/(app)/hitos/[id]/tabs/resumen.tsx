@@ -6,7 +6,7 @@ import { TIPO_LABEL, TIPO_PARTICIPACION } from '@/lib/constants'
 import { fechaCorta, fechaPlazo } from '@/lib/fechas'
 import { fechaLarga } from '@/lib/flujo'
 import { esExterno, puedeEscribir, puedeLeer } from '@/lib/permisos'
-import { asignar, guardarEntregable, guardarFicha, guardarPaises, quitarAsignacion } from '../../actions'
+import { asignar, guardarEntregable, guardarFicha, quitarAsignacion } from '../../actions'
 import { CambiarEstado } from '../estado'
 import type { TabProps } from './tipos'
 
@@ -74,12 +74,19 @@ export async function Resumen({ hito, u, cat }: TabProps) {
                 <Field label="Contacto: correo" htmlFor="r-ce"><input id="r-ce" type="email" name="contacto_email" defaultValue={hito.contacto_email ?? ''} className="field" /></Field>
                 <Field label="Contacto: teléfono" htmlFor="r-ct"><input id="r-ct" name="contacto_telefono" defaultValue={hito.contacto_telefono ?? ''} className="field" /></Field>
                 <Field label="Link del evento" htmlFor="r-url"><input id="r-url" type="url" name="url" defaultValue={hito.url ?? ''} className="field" /></Field>
-                <Field label="Tipo de participación" htmlFor="r-part">
-                  <select id="r-part" name="tipo_participacion" defaultValue={hito.tipo_participacion ?? ''} className="field"><option value="">Sin definir</option>{Object.entries(TIPO_PARTICIPACION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+                <Field label="País principal" htmlFor="r-pp">
+                  <select id="r-pp" name="pais_principal" defaultValue={principal} className="field">{cat.paises.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select>
                 </Field>
-                <Field label="Eje principal" htmlFor="r-eje">
-                  <select id="r-eje" name="eje_id" defaultValue={hito.eje_id} className="field">{cat.ejes.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}</select>
-                </Field>
+                <fieldset className="md:col-span-2">
+                  <legend className="label">Tipo de participación <span className="font-normal text-ink-muted">(puedes marcar varias)</span></legend>
+                  <div className="flex flex-wrap gap-2">
+                    {Object.entries(TIPO_PARTICIPACION).map(([k, v]) => (
+                      <label key={k} className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-line-strong px-4 text-[14px] has-[:checked]:border-brand has-[:checked]:bg-[rgba(255,111,32,0.12)]">
+                        <input type="checkbox" name="tipo_participacion" value={k} defaultChecked={hito.tipo_participacion?.includes(k as never)} className="h-4 w-4 accent-[#FF6F20]" />{v}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
               </div>
               <Field label="Descripción de lo que se espera" htmlFor="r-desc"><textarea id="r-desc" name="descripcion" rows={3} defaultValue={hito.descripcion ?? ''} className="field" /></Field>
               <Field label="Objetivo o justificación" htmlFor="r-obj"><textarea id="r-obj" name="objetivo" rows={2} defaultValue={hito.objetivo ?? ''} className="field" /></Field>
@@ -89,27 +96,10 @@ export async function Resumen({ hito, u, cat }: TabProps) {
                 {puedeLeer(u.rol, 'presupuesto') && <Field label="Costo estimado" htmlFor="r-cest"><input id="r-cest" inputMode="decimal" name="costo_estimado" defaultValue={pres?.costo_estimado ?? ''} className="field" /></Field>}
                 <Field label="Moneda" htmlFor="r-mon"><select id="r-mon" name="moneda" defaultValue={hito.moneda} className="field">{cat.monedas.map((m) => <option key={m.codigo}>{m.codigo}</option>)}</select></Field>
               </div>
-              <div className="hidden">{(hito.ejes_secundarios ?? []).map((e) => <input key={e} type="hidden" name="ejes_secundarios" value={e} />)}</div>
             </ActionForm>
           </fieldset>
         </section>
 
-        <section className="card">
-          <h2 className="mb-1 text-lg">Países</h2>
-          <p className="mb-4 text-[13px] text-ink-muted">Todo evento tiene país. Un evento digital puede marcar varios.</p>
-          <fieldset disabled={!editable}>
-            <ActionForm action={guardarPaises.bind(null, hito.id)} submit={editable ? 'Guardar países' : null}>
-              <Field label="País principal" htmlFor="r-pp">
-                <select id="r-pp" name="principal" defaultValue={principal} className="field md:w-72">{cat.paises.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select>
-              </Field>
-              <div className="grid max-h-52 grid-cols-2 gap-x-4 overflow-y-auto rounded-field border border-line-strong p-3 md:grid-cols-3">
-                {cat.paises.map((p) => (
-                  <label key={p.codigo} className="flex min-h-[36px] items-center gap-2 text-[14px]"><input type="checkbox" name="paises" value={p.codigo} defaultChecked={paisesSel.some((x) => x.pais_codigo === p.codigo)} className="h-4 w-4 accent-[#FF6F20]" />{p.nombre}</label>
-                ))}
-              </div>
-            </ActionForm>
-          </fieldset>
-        </section>
 
         {!externo && (
           <section className="card">

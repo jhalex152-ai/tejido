@@ -23,7 +23,7 @@ export default async function HitosPage() {
       <p className="mb-4 hidden text-[13px] text-ink-faint md:block">
         Con el teclado: <kbd className="rounded border border-line-strong px-1.5">←</kbd> <kbd className="rounded border border-line-strong px-1.5">→</kbd> mueven el tablero de columna en columna y <kbd className="rounded border border-line-strong px-1.5">↑</kbd> <kbd className="rounded border border-line-strong px-1.5">↓</kbd> suben y bajan la página.
       </p>
-      <Kanban hitos={hitos} etapas={cat.etapas} ejes={cat.ejes} paises={cat.paises} puedeMover={u.rol !== 'doer_eventos'} />
+      <Kanban hitos={hitos} etapas={cat.etapas} ejes={cat.ejes} paises={cat.paises} puedeMover={u.rol !== 'doer_eventos'} ocultarEje={externo} />
     </>
   )
 }
